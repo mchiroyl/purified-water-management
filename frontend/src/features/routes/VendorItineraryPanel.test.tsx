@@ -51,7 +51,7 @@ const mockItineraryRun = {
   ],
 };
 
-function renderPanel() {
+function renderPanel(props: { isSeller?: boolean; isAdmin?: boolean } = { isSeller: true }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -59,7 +59,7 @@ function renderPanel() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <VendorItineraryPanel routeId="route-1" isSeller />
+        <VendorItineraryPanel routeId="route-1" isSeller={props.isSeller} isAdmin={props.isAdmin} />
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -68,6 +68,7 @@ function renderPanel() {
 describe('VendorItineraryPanel', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   it('muestra el recorrido activo con paradas ordenadas y barra de progreso', async () => {
@@ -143,5 +144,92 @@ describe('VendorItineraryPanel', () => {
 
     expect(await screen.findByText('Sin recorrido activo hoy')).toBeInTheDocument();
     expect(screen.getByText(/No hay un recorrido activo para esta ruta hoy/i)).toBeInTheDocument();
+  });
+
+  it('siempre muestra Registrar Fachada para ADMINISTRADOR aunque el permiso temporal de vendedor esté deshabilitado', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/itineraries/active')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(mockItineraryRun), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+        }
+        if (url.includes('/company-configuration')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ allowSellerHousePhotoRegistration: false }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+        }
+        if (url.includes('/customers')) {
+          return Promise.resolve(
+            new Response(JSON.stringify([]), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+        }
+        return Promise.resolve(new Response('Not found', { status: 404 }));
+      })
+    );
+
+    renderPanel({ isSeller: false, isAdmin: true });
+
+    const photoButtons = await screen.findAllByRole('button', { name: /Registrar Fachada/i });
+    expect(photoButtons.length).toBeGreaterThan(0);
+
+    fireEvent.click(photoButtons[0]);
+    expect(await screen.findByRole('button', { name: /Tomar foto con la cámara/i })).toBeInTheDocument();
+  });
+
+  it('oculta Registrar Fachada para VENDEDOR cuando el permiso está deshabilitado y lo muestra cuando está habilitado', async () => {
+    let allowFlag = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/itineraries/active')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(mockItineraryRun), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+        }
+        if (url.includes('/company-configuration')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ allowSellerHousePhotoRegistration: allowFlag }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+        }
+        if (url.includes('/customers')) {
+          return Promise.resolve(
+            new Response(JSON.stringify([]), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+        }
+        return Promise.resolve(new Response('Not found', { status: 404 }));
+      })
+    );
+
+    const first = renderPanel({ isSeller: true, isAdmin: false });
+    await screen.findByText('Tienda La Bendición');
+    expect(screen.queryByRole('button', { name: /Registrar Fachada/i })).not.toBeInTheDocument();
+    first.unmount();
+
+    allowFlag = true;
+    renderPanel({ isSeller: true, isAdmin: false });
+    const enabledButtons = await screen.findAllByRole('button', { name: /Registrar Fachada/i });
+    expect(enabledButtons.length).toBeGreaterThan(0);
   });
 });

@@ -1,6 +1,7 @@
 import { apiRequest } from '../services/apiClient';
 import { getMobileDatabase } from './SyncContext';
 import { replaceRoutePackage, type MobileDatabase, type RoutePackage } from './mobileDatabase';
+import { mergeCachedCompanyPhotoFlag } from '../features/company/companyConfigQuery';
 import { precacheRouteHousePhotos } from '../features/routes/housePhotoHelper';
 
 export type RoutePackageStatus = {
@@ -15,6 +16,9 @@ export async function downloadAndSaveRoutePackage(routeId: string): Promise<Rout
   const data = await apiRequest<RoutePackage>(`/sync/route-package/${routeId}`);
   const db = await getMobileDatabase();
   await replaceRoutePackage(db, data);
+  if (typeof data.companyConfiguration?.allowSellerHousePhotoRegistration === 'boolean') {
+    mergeCachedCompanyPhotoFlag(data.companyConfiguration.allowSellerHousePhotoRegistration);
+  }
   await precacheRouteHousePhotos(data.customers);
 
   const statusInfo = {

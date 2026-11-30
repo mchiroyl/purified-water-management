@@ -4,6 +4,7 @@ import { useOptionalSession } from '../auth/SessionContext';
 
 export function VendorItineraryPage() {
   const session = useOptionalSession();
+  const isAdmin = Boolean(session?.user?.roles.includes('ADMINISTRADOR'));
   const isSeller = Boolean(session?.user?.roles.includes('VENDEDOR'));
 
   return (
@@ -13,7 +14,7 @@ export function VendorItineraryPage() {
         title="Recorrido Diario Ordenado"
         description="Secuencia de clientes ordenada por la administración, navegación GPS y registro de paradas."
       />
-      <VendorItineraryPanel isSeller={isSeller} />
+      <VendorItineraryPanel isSeller={isSeller} isAdmin={isAdmin} />
     </main>
   );
 }

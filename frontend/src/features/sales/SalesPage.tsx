@@ -42,6 +42,7 @@ import { captureCurrentLocation, getLastKnownLocation } from '../../services/geo
 import { cacheReceipt, findCachedReceipt, markReceiptPending } from './receiptOffline';
 import { downloadReceiptFile, shareReceiptFile } from './receiptSharing';
 import { useOptionalSession } from '../auth/SessionContext';
+import { COMPANY_CONFIG_QUERY_KEY, companyConfigQueryOptions } from '../company/companyConfigQuery';
 import { queueProvisionalCustomer } from '../routes/provisionalCustomerOffline';
 import { CustomerHousePhotoModal } from '../routes/CustomerHousePhotoModal';
 import { compressHousePhoto, uploadOrQueueHousePhoto } from '../routes/housePhotoHelper';
@@ -703,17 +704,20 @@ export function SalesPage({
   const session = useOptionalSession();
   const { snapshot } = useConnection();
   const user = session?.user;
+  const isAdmin = Boolean(user?.roles.includes('ADMINISTRADOR'));
   const isAdminOrSupervisor = Boolean(user?.roles.some(r => r === 'ADMINISTRADOR' || r === 'SUPERVISOR' || r === 'BODEGA'));
-  const canDeleteHousePhoto = Boolean(user?.roles.some(r => r === 'ADMINISTRADOR' || r === 'SUPERVISOR'));
+  const canDeleteHousePhoto = isAdmin;
   const isCreditAdmin = Boolean(user?.roles.includes('ADMINISTRADOR_CREDITO'));
   const isSeller = Boolean(user?.roles.includes('VENDEDOR') && !isAdminOrSupervisor);
 
   const companyConfigQuery = useQuery({
-    queryKey: ['company-configuration'],
-    queryFn: () => apiRequest<{ allowSellerHousePhotoRegistration?: boolean }>('/company-configuration'),
-    staleTime: 60_000,
+    ...companyConfigQueryOptions,
+    refetchOnMount: 'always',
   });
-  const canCaptureHousePhoto = canDeleteHousePhoto || Boolean(companyConfigQuery.data?.allowSellerHousePhotoRegistration);
+  const canCaptureHousePhoto =
+    isAdmin ||
+    (Boolean(user?.roles.includes('VENDEDOR')) && Boolean(companyConfigQuery.data?.allowSellerHousePhotoRegistration)) ||
+    (!user && Boolean(companyConfigQuery.data?.allowSellerHousePhotoRegistration));
   const [photoModalCustomer, setPhotoModalCustomer] = useState<Customer | null>(null);
 
   // ── Modalidad de Venta: Reparto en Ruta vs Venta Directa en Mostrador / Oficina ──
@@ -821,6 +825,7 @@ export function SalesPage({
               whatsapp: c.whatsapp || undefined,
               confirmedLatitude: c.confirmedLatitude ? Number(c.confirmedLatitude) : undefined,
               confirmedLongitude: c.confirmedLongitude ? Number(c.confirmedLongitude) : undefined,
+              housePhotoUrl: c.housePhotoUrl ?? undefined,
             })) as Customer[];
           }
         } catch {}
@@ -1180,6 +1185,7 @@ export function SalesPage({
         queryClient.invalidateQueries({ queryKey: ['customers'] }),
         queryClient.invalidateQueries({ queryKey: ['products'] }),
         queryClient.invalidateQueries({ queryKey: ['route-loads'] }),
+        queryClient.invalidateQueries({ queryKey: COMPANY_CONFIG_QUERY_KEY }),
       ]);
     } catch (err) {
       setRoutePackageError(err instanceof Error ? err.message : 'Error al sincronizar catálogo offline');

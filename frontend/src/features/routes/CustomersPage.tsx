@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { CustomerLocationModal } from './CustomerLocationModal';
 import { CustomerHousePhotoModal } from './CustomerHousePhotoModal';
+import { useOptionalSession } from '../auth/SessionContext';
+import { companyConfigQueryOptions } from '../company/companyConfigQuery';
 
 type CustomersPageProps = {
   canManage: boolean;
@@ -79,11 +81,15 @@ export function CustomersPage({ canManage, canCreateRouteCustomer = false,
   const [locationModalCustomer, setLocationModalCustomer] = useState<Customer | null>(null);
   const [photoModalCustomer, setPhotoModalCustomer] = useState<Customer | null>(null);
 
+  const session = useOptionalSession();
   const companyConfigQuery = useQuery({
-    queryKey: ['company-configuration'],
-    queryFn: () => apiRequest<any>('/company-configuration'),
+    ...companyConfigQueryOptions,
+    refetchOnMount: 'always',
   });
   const allowSellerPhoto = companyConfigQuery.data?.allowSellerHousePhotoRegistration ?? false;
+  const isAdmin = canManage || Boolean(session?.user?.roles.includes('ADMINISTRADOR'));
+  const isSeller = Boolean(session?.user?.roles.includes('VENDEDOR'));
+  const canCaptureHousePhoto = isAdmin || (isSeller && allowSellerPhoto) || (!session?.user && allowSellerPhoto);
   const [selectedRouteFilter, setSelectedRouteFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped');
@@ -337,7 +343,7 @@ export function CustomersPage({ canManage, canCreateRouteCustomer = false,
                       >
                         ⚡ Vender
                       </button>
-                      {(canManage || allowSellerPhoto || Boolean(customer.housePhotoUrl)) && (
+                      {(canCaptureHousePhoto || Boolean(customer.housePhotoUrl)) && (
                         <button
                           type="button"
                           className="secondary"
@@ -1361,8 +1367,8 @@ export function CustomersPage({ canManage, canCreateRouteCustomer = false,
           customerName={photoModalCustomer.name}
           customerCode={photoModalCustomer.code}
           currentPhotoUrl={photoModalCustomer.housePhotoUrl}
-          canCapture={canManage || allowSellerPhoto}
-          isAdmin={canManage}
+          canCapture={canCaptureHousePhoto}
+          isAdmin={isAdmin}
           onClose={() => setPhotoModalCustomer(null)}
           onSuccess={() => void queryClient.invalidateQueries({ queryKey: ['customers'] })}
         />

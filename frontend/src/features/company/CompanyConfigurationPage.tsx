@@ -5,6 +5,12 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { PageHeader } from '../../app/PageHeader';
 import { apiRequest, resolveApiUrl } from '../../services/apiClient';
+import {
+  COMPANY_CONFIG_QUERY_KEY,
+  companyConfigQueryOptions,
+  writeCachedCompanyConfig,
+  type CompanyConfigurationData,
+} from './companyConfigQuery';
 
 const schema = z.object({
   commercialName: z.string().min(2).max(150),
@@ -23,18 +29,26 @@ const schema = z.object({
 });
 
 type CompanyForm = z.infer<typeof schema>;
-type CompanyResponse = CompanyForm & { id: string; version: number; logoFileId?: string; logoUrl?: string };
+type CompanyResponse = CompanyConfigurationData;
 
 export function CompanyConfigurationPage() {
   const queryClient = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
   const [logo, setLogo] = useState<File | null>(null);
-  const query = useQuery({ queryKey: ['company-configuration'], queryFn: () => apiRequest<CompanyResponse>('/company-configuration') });
-  const { register, handleSubmit, reset, formState: { errors } } = useForm<CompanyForm>({
+  const query = useQuery({
+    ...companyConfigQueryOptions,
+    staleTime: 0,
+    refetchOnMount: 'always',
+  });
+  const { register, handleSubmit, reset, formState: { errors, isDirty } } = useForm<CompanyForm>({
     resolver: zodResolver(schema),
     defaultValues: { currencyCode: 'GTQ', timezone: 'America/Guatemala', receiptPrefix: 'V', nextReceiptNumber: 1, phone: '', whatsapp: '', email: '', documentLegend: '', allowSellerHousePhotoRegistration: false }
   });
-  useEffect(() => { if (query.data) reset(query.data); }, [query.data, reset]);
+  useEffect(() => {
+    if (query.data && !isDirty) {
+      reset(query.data);
+    }
+  }, [query.data, isDirty, reset]);
 
   const previewUrl = useMemo(() => {
     if (logo) return URL.createObjectURL(logo);
@@ -51,6 +65,9 @@ export function CompanyConfigurationPage() {
   }, [previewUrl]);
 
   const mutation = useMutation({
+    onMutate: () => {
+      setMessage(null);
+    },
     mutationFn: async (data: CompanyForm) => {
       let saved = await apiRequest<CompanyResponse>('/company-configuration', { method: 'PUT', body: JSON.stringify(data) });
       if (logo) {
@@ -61,11 +78,10 @@ export function CompanyConfigurationPage() {
       return saved;
     },
     onSuccess: (data) => {
-      queryClient.setQueryData(['company-configuration'], data);
-      try {
-        localStorage.setItem('company_config_cache', JSON.stringify(data));
-      } catch {}
-      queryClient.invalidateQueries({ queryKey: ['company-configuration'] });
+      reset(data);
+      queryClient.setQueryData(COMPANY_CONFIG_QUERY_KEY, data);
+      writeCachedCompanyConfig(data);
+      void queryClient.invalidateQueries({ queryKey: COMPANY_CONFIG_QUERY_KEY });
       setLogo(null);
       setMessage('Datos guardados correctamente.');
     }

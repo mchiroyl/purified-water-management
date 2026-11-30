@@ -32,8 +32,9 @@ import {
   ListOrdered,
 } from 'lucide-react';
 import { useSession } from '../features/auth/SessionContext';
+import { companyConfigQueryOptions } from '../features/company/companyConfigQuery';
 import { ConnectionIndicator } from '../features/connectivity/ConnectionIndicator';
-import { apiRequest, preloadOfflineCatalogs, resolveApiUrl } from '../services/apiClient';
+import { preloadOfflineCatalogs, resolveApiUrl } from '../services/apiClient';
 
 type NavigationItem = {
   to: string;
@@ -88,24 +89,7 @@ export function AppShell() {
   const canSeeSettlements = user?.roles.some(role => ['ADMINISTRADOR', 'SUPERVISOR', 'BODEGA', 'VENDEDOR'].includes(role));
   const canSeeOperationsControl = user?.roles.some(role => ['ADMINISTRADOR', 'SUPERVISOR', 'BODEGA', 'VENDEDOR'].includes(role));
   const canSeeAnnulments = user?.roles.some(role => ['ADMINISTRADOR', 'SUPERVISOR', 'VENDEDOR'].includes(role));
-  const company = useQuery({
-    queryKey: ['company-configuration'],
-    queryFn: async () => {
-      const data = await apiRequest<{ commercialName: string; logoUrl?: string; version: number }>('/company-configuration');
-      try {
-        localStorage.setItem('company_config_cache', JSON.stringify(data));
-      } catch {}
-      return data;
-    },
-    initialData: () => {
-      try {
-        const cached = localStorage.getItem('company_config_cache');
-        if (cached) return JSON.parse(cached);
-      } catch {}
-      return undefined;
-    },
-    staleTime: 1000 * 60 * 10,
-  });
+  const company = useQuery(companyConfigQueryOptions);
   const navigationGroups: NavigationGroup[] = [
     {
       label: 'Inicio',

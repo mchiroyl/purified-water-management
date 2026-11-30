@@ -239,7 +239,7 @@ export function setLocalCache<T>(path: string, data: T): void {
 export async function preloadOfflineCatalogs(roles: string[] = []): Promise<void> {
   if (typeof window === 'undefined' || !navigator.onLine || isOfflineOverride?.()) return;
   const common = [
-    '/company',
+    '/company-configuration',
     '/routes',
     '/products',
     '/pricing/lists',

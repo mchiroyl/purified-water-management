@@ -26,6 +26,8 @@ import type { GeoLocationSnapshot } from '../../offline/mobileDatabase';
 import type { DailyItineraryRunResponse, DailyItineraryStopResponse } from './types';
 import { VendorItineraryMap } from './VendorItineraryMap';
 import { CustomerHousePhotoModal } from './CustomerHousePhotoModal';
+import { useOptionalSession } from '../auth/SessionContext';
+import { companyConfigQueryOptions } from '../company/companyConfigQuery';
 import { useSyncOptional, getMobileDatabase } from '../../offline/SyncContext';
 
 function normalizeText(text?: string | null): string {
@@ -49,11 +51,15 @@ function cleanDisplayText(text?: string | null): string {
 type VendorItineraryPanelProps = {
   routeId?: string;
   isSeller?: boolean;
+  isAdmin?: boolean;
 };
 
-export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItineraryPanelProps) {
+export function VendorItineraryPanel({ routeId, isSeller = false, isAdmin }: VendorItineraryPanelProps) {
   const queryClient = useQueryClient();
+  const session = useOptionalSession();
   const syncContext = useSyncOptional();
+  const effectiveIsAdmin = isAdmin ?? Boolean(session?.user?.roles.includes('ADMINISTRADOR'));
+  const effectiveIsSeller = isSeller || Boolean(session?.user?.roles.includes('VENDEDOR'));
   const operations = syncContext?.operations ?? [];
 
   const localSalesQuery = useQuery({
@@ -111,10 +117,11 @@ export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItiner
   const [photoModalCustomer, setPhotoModalCustomer] = useState<{ id: string; name: string; code: string; housePhotoUrl?: string | null } | null>(null);
 
   const companyConfigQuery = useQuery({
-    queryKey: ['company-configuration'],
-    queryFn: () => apiRequest<any>('/company-configuration'),
+    ...companyConfigQueryOptions,
+    refetchOnMount: 'always',
   });
   const allowSellerPhoto = companyConfigQuery.data?.allowSellerHousePhotoRegistration ?? false;
+  const canCaptureHousePhoto = effectiveIsAdmin || (effectiveIsSeller && allowSellerPhoto);
 
   // Fetch active daily itinerary
   const todayGuatemala = useMemo(() => {
@@ -888,7 +895,7 @@ export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItiner
                             </div>
                           );
                         }
-                        if (allowSellerPhoto) {
+                        if (canCaptureHousePhoto) {
                           return (
                             <div style={{ marginTop: '0.35rem' }}>
                               <button
@@ -1506,8 +1513,8 @@ export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItiner
           customerName={photoModalCustomer.name}
           customerCode={photoModalCustomer.code}
           currentPhotoUrl={photoModalCustomer.housePhotoUrl}
-          canCapture={allowSellerPhoto}
-          isAdmin={false}
+          canCapture={canCaptureHousePhoto}
+          isAdmin={effectiveIsAdmin}
           onClose={() => setPhotoModalCustomer(null)}
           onSuccess={() => {
             void customersQuery.refetch();
