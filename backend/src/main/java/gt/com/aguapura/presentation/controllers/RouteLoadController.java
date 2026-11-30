@@ -7,6 +7,7 @@ import gt.com.aguapura.application.dto.loading.RouteLoadResponse;
 import gt.com.aguapura.application.services.RouteLoadApplicationService;
 import gt.com.aguapura.application.services.AuditApplicationService;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -16,11 +17,14 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -36,8 +40,13 @@ public class RouteLoadController {
 
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMINISTRADOR','SUPERVISOR','BODEGA','VENDEDOR')")
-    public List<RouteLoadResponse> findAll(@AuthenticationPrincipal Jwt jwt) {
-        return service.findLoads(actor(jwt), sellerOnly(jwt));
+    public List<RouteLoadResponse> findAll(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) Boolean activeOnly) {
+        return service.findLoads(actor(jwt), sellerOnly(jwt),
+                Optional.ofNullable(from), Optional.ofNullable(to), Boolean.TRUE.equals(activeOnly));
     }
 
     @PostMapping

@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -73,6 +74,26 @@ class SalesApplicationServiceTest {
         verify(tracking).recordSale(eq(routeLoadId), eq(routeId), eq(result.id()),
                 eq(new RouteTrackingPort.GeoLocation(location.latitude(), location.longitude(),
                         location.accuracyMeters(), location.capturedAt())), eq(actorId), eq(deviceId));
+    }
+
+    @Test
+    void confirmedSaleWithItineraryEnsuresFirstCanonicalCoordinateLocked() {
+        var itineraryMock = mock(gt.com.aguapura.application.ports.ItineraryPort.class);
+        var svc = new SalesApplicationService(persistence, pricing, inventory, audit, tracking, itineraryMock);
+
+        when(persistence.findSaleContext(routeId, customerId)).thenReturn(Optional.of(new SalesPort.SaleContext(
+                routeId, inventoryLocationId, routeLoadId, sellerId, "PERMANENT", false,
+                BigDecimal.ZERO, BigDecimal.ZERO)));
+        when(persistence.findActivePresentation(presentationId)).thenReturn(Optional.of(new SalesPort.PresentationView(
+                presentationId, "GAR-20", "Garrafón", productId, "AGUA", "Agua", BigDecimal.ONE)));
+        when(pricing.resolve(any())).thenReturn(new PriceDecisionResponse(new BigDecimal("10.00"), "LIST",
+                null, null, null));
+        when(persistence.createSale(any())).thenAnswer(invocation -> sale(invocation.getArgument(0)));
+
+        var result = svc.create(validRequest(location), actorId, deviceId, false);
+
+        verify(itineraryMock).ensureCustomerFirstConfirmedLocation(eq(customerId), eq(result.id()),
+                eq(location.latitude()), eq(location.longitude()), eq(location.accuracyMeters()), eq(actorId));
     }
 
     @Test

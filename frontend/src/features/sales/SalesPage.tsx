@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../app/PageHeader';
-import { useState, useEffect, useMemo, Fragment, type FormEvent } from 'react';
+import { useState, useEffect, useMemo, useRef, Fragment, type FormEvent } from 'react';
 import {
   Droplets,
   CreditCard,
@@ -43,6 +43,9 @@ import { cacheReceipt, findCachedReceipt, markReceiptPending } from './receiptOf
 import { downloadReceiptFile, shareReceiptFile } from './receiptSharing';
 import { useOptionalSession } from '../auth/SessionContext';
 import { queueProvisionalCustomer } from '../routes/provisionalCustomerOffline';
+import { CustomerHousePhotoModal } from '../routes/CustomerHousePhotoModal';
+import { compressHousePhoto, uploadOrQueueHousePhoto } from '../routes/housePhotoHelper';
+import { connectionManager } from '../connectivity/ConnectionManager';
 import { queueSale, type SaleOfflineItemInput, type SaleOfflinePaymentInput } from './saleOffline';
 import { useConnection } from '../connectivity/ConnectionContext';
 import { notifyOutboxChanged } from '../../offline/SyncContext';
@@ -51,6 +54,7 @@ import type { JugBalanceResponse } from '../jugs/types';
 import type { CreditBalanceResponse, CreditPaymentMethod, CreditPaymentResponse } from '../credit/types';
 import { fetchAndDownloadCreditVoucher, fetchAndShareCreditVoucher, shareCreditVoucherFile } from '../credit/creditVoucherSharing';
 import type { DailyItineraryRunResponse, DailyItineraryStopResponse } from '../routes/types';
+import { formatWholeUnits, toWholeInt } from '../../utils/formatUnits';
 
 type Route = { id: string; code: string; name: string; status: string };
 type Customer = {
@@ -70,6 +74,8 @@ type Customer = {
   whatsapp?: string;
   confirmedLatitude?: number | null;
   confirmedLongitude?: number | null;
+  housePhotoFileId?: string | null;
+  housePhotoUrl?: string | null;
 };
 type Presentation = { id: string; code: string; name: string; active: boolean; productId?: string };
 type Product = { id: string; code: string; name: string; active: boolean; controlsInventory: boolean; presentations: Presentation[] };
@@ -262,9 +268,17 @@ function ItemPriceBadge({
 
   useEffect(() => {
     let cancelled = false;
+    if (!customerId || !presentationId || quantity <= 0) {
+      setOfflinePrice(null);
+      return;
+    }
     void resolveOfflinePrice(customerId, presentationId, quantity).then(res => {
-      if (!cancelled && res) {
-        setOfflinePrice({ unitPrice: res.unitPrice, isSpecial: res.isSpecial });
+      if (!cancelled) {
+        if (res) {
+          setOfflinePrice({ unitPrice: res.unitPrice, isSpecial: res.isSpecial });
+        } else {
+          setOfflinePrice(null);
+        }
       }
     });
     return () => { cancelled = true; };
@@ -690,8 +704,17 @@ export function SalesPage({
   const { snapshot } = useConnection();
   const user = session?.user;
   const isAdminOrSupervisor = Boolean(user?.roles.some(r => r === 'ADMINISTRADOR' || r === 'SUPERVISOR' || r === 'BODEGA'));
+  const canDeleteHousePhoto = Boolean(user?.roles.some(r => r === 'ADMINISTRADOR' || r === 'SUPERVISOR'));
   const isCreditAdmin = Boolean(user?.roles.includes('ADMINISTRADOR_CREDITO'));
   const isSeller = Boolean(user?.roles.includes('VENDEDOR') && !isAdminOrSupervisor);
+
+  const companyConfigQuery = useQuery({
+    queryKey: ['company-configuration'],
+    queryFn: () => apiRequest<{ allowSellerHousePhotoRegistration?: boolean }>('/company-configuration'),
+    staleTime: 60_000,
+  });
+  const canCaptureHousePhoto = canDeleteHousePhoto || Boolean(companyConfigQuery.data?.allowSellerHousePhotoRegistration);
+  const [photoModalCustomer, setPhotoModalCustomer] = useState<Customer | null>(null);
 
   // ── Modalidad de Venta: Reparto en Ruta vs Venta Directa en Mostrador / Oficina ──
   const [saleOrigin, setSaleOrigin] = useState<'ROUTE' | 'DIRECT_OFFICE'>('ROUTE');
@@ -1205,7 +1228,79 @@ export function SalesPage({
   const [provisionalLoading, setProvisionalLoading] = useState(false);
   const [provisionalError, setProvisionalError] = useState('');
   const [provisionalSuccess, setProvisionalSuccess] = useState('');
+  const [provisionalToastClosing, setProvisionalToastClosing] = useState(false);
+  const provisionalToastTimersRef = useRef<{ fade?: number; clear?: number }>({});
   const [localProvisionalCustomers, setLocalProvisionalCustomers] = useState<Customer[]>([]);
+
+  const clearProvisionalToastTimers = () => {
+    if (provisionalToastTimersRef.current.fade !== undefined) {
+      window.clearTimeout(provisionalToastTimersRef.current.fade);
+    }
+    if (provisionalToastTimersRef.current.clear !== undefined) {
+      window.clearTimeout(provisionalToastTimersRef.current.clear);
+    }
+    provisionalToastTimersRef.current = {};
+  };
+
+  const dismissProvisionalToast = () => {
+    clearProvisionalToastTimers();
+    setProvisionalToastClosing(false);
+    setProvisionalSuccess('');
+  };
+
+  const showProvisionalToast = (message: string) => {
+    clearProvisionalToastTimers();
+    setProvisionalToastClosing(false);
+    setProvisionalSuccess(message);
+    provisionalToastTimersRef.current.fade = window.setTimeout(() => {
+      setProvisionalToastClosing(true);
+    }, 4500);
+    provisionalToastTimersRef.current.clear = window.setTimeout(() => {
+      setProvisionalSuccess('');
+      setProvisionalToastClosing(false);
+      provisionalToastTimersRef.current = {};
+    }, 4800);
+  };
+
+  useEffect(() => () => clearProvisionalToastTimers(), []);
+  const provisionalPhotoInputRef = useRef<HTMLInputElement>(null);
+  const [provisionalPhotoBlob, setProvisionalPhotoBlob] = useState<Blob | null>(null);
+  const [provisionalPhotoPreview, setProvisionalPhotoPreview] = useState<string | null>(null);
+  const [provisionalPhotoSizeKb, setProvisionalPhotoSizeKb] = useState<number | null>(null);
+  const [provisionalPhotoProcessing, setProvisionalPhotoProcessing] = useState(false);
+
+  const resetProvisionalPhoto = (revoke = true) => {
+    if (revoke && provisionalPhotoPreview && provisionalPhotoPreview.startsWith('blob:')) {
+      URL.revokeObjectURL(provisionalPhotoPreview);
+    }
+    setProvisionalPhotoBlob(null);
+    setProvisionalPhotoPreview(null);
+    setProvisionalPhotoSizeKb(null);
+    setProvisionalPhotoProcessing(false);
+    if (provisionalPhotoInputRef.current) {
+      provisionalPhotoInputRef.current.value = '';
+    }
+  };
+
+  const handleProvisionalPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setProvisionalPhotoProcessing(true);
+    setProvisionalError('');
+    try {
+      if (provisionalPhotoPreview && provisionalPhotoPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(provisionalPhotoPreview);
+      }
+      const compressed = await compressHousePhoto(file);
+      setProvisionalPhotoBlob(compressed.blob);
+      setProvisionalPhotoPreview(compressed.previewUrl);
+      setProvisionalPhotoSizeKb(compressed.sizeKb);
+    } catch (err) {
+      setProvisionalError(err instanceof Error ? err.message : 'No se pudo procesar la fotografía de fachada.');
+    } finally {
+      setProvisionalPhotoProcessing(false);
+    }
+  };
 
   // ── Detección preventiva de duplicados en tiempo real (Offline y Online) ──
   const localDuplicateCandidates = useMemo(() => {
@@ -1245,7 +1340,13 @@ export function SalesPage({
     setProvisionalLoading(true);
 
     try {
-      if (navigator.onLine) {
+      const connSnap = connectionManager.getSnapshot();
+      const isOnline =
+        (typeof navigator === 'undefined' || navigator.onLine) &&
+        connSnap.mode !== 'FORCE_OFFLINE' &&
+        connSnap.state !== 'OFFLINE';
+
+      if (isOnline) {
         // Modo Online: registrar en el backend como cliente ocasional/provisional
         const created = await apiRequest<Customer>('/customers/occasional', {
           method: 'POST',
@@ -1258,26 +1359,66 @@ export function SalesPage({
           }),
         });
 
+        let customerToCache: Customer = created;
+        let photoNote = '';
+        let keepPreview = false;
+
+        if (provisionalPhotoBlob) {
+          try {
+            const photoResult = await uploadOrQueueHousePhoto({
+              customerId: created.id,
+              blob: provisionalPhotoBlob,
+              previewDataUrl: provisionalPhotoPreview,
+              deviceId: effectiveDeviceId,
+            });
+            if (photoResult.offline) {
+              customerToCache = { ...created, housePhotoUrl: provisionalPhotoPreview };
+              keepPreview = true;
+              photoNote = ' Foto guardada en cola offline.';
+            } else {
+              customerToCache = { ...created, housePhotoUrl: `/customers/${created.id}/house-photo` };
+              photoNote = ' Foto de fachada guardada.';
+            }
+          } catch {
+            photoNote = ' Cliente creado, pero no se pudo guardar la foto; puedes subirla desde el botón Fachada.';
+          }
+        }
+
         // Actualizar caché de clientes en memoria inmediatamente
-        queryClient.setQueryData<Customer[]>(['customers'], (old) => old ? [created, ...old] : [created]);
+        queryClient.setQueryData<Customer[]>(['customers'], (old) => old ? [customerToCache, ...old] : [customerToCache]);
+        void queryClient.invalidateQueries({ queryKey: ['customers'] });
         setCustomerId(created.id);
-        setProvisionalSuccess(`✅ Cliente provisional registrado: ${created.name} (${created.code}). Aplicando tarifa general.`);
+        showProvisionalToast(`Cliente provisional registrado: ${created.name} (${created.code}).${photoNote} Aplicando tarifa general.`);
         setShowProvisionalModal(false);
         setProvisionalForm({ name: '', phone: '', addressReference: '' });
-        setTimeout(() => setProvisionalSuccess(''), 10000);
+        resetProvisionalPhoto(!keepPreview);
       } else {
         // Modo Offline: guardar en base de datos local del teléfono (IndexedDB)
-        const sellerId = user?.id || '';
-        const deviceId = user?.deviceId || '';
+        const sellerIdValue = user?.id || '';
+        const deviceIdValue = user?.deviceId || '';
         const queued = await queueProvisionalCustomer({
           routeId,
-          sellerId,
-          deviceId,
+          sellerId: sellerIdValue,
+          deviceId: deviceIdValue,
           name: provisionalForm.name.trim(),
           phone: provisionalForm.phone.trim(),
           whatsapp: provisionalForm.phone.trim(),
           addressReference: provisionalForm.addressReference.trim(),
         });
+
+        let keepPreview = false;
+        let photoNote = '';
+        if (provisionalPhotoBlob) {
+          await uploadOrQueueHousePhoto({
+            customerId: queued.localCustomerId,
+            blob: provisionalPhotoBlob,
+            previewDataUrl: provisionalPhotoPreview,
+            dependencies: [queued.clientOperationId],
+            deviceId: deviceIdValue || effectiveDeviceId,
+          });
+          keepPreview = Boolean(provisionalPhotoPreview);
+          photoNote = ' Foto de fachada guardada para sincronizar.';
+        }
 
         const localCustomer: Customer = {
           id: queued.localCustomerId,
@@ -1292,15 +1433,16 @@ export function SalesPage({
           registrationState: 'PROVISIONAL',
           addressReference: queued.addressReference,
           phone: queued.normalizedPhone || undefined,
-          whatsapp: queued.whatsapp ?? undefined
+          whatsapp: queued.whatsapp ?? undefined,
+          housePhotoUrl: keepPreview ? provisionalPhotoPreview : undefined,
         };
 
         setLocalProvisionalCustomers(prev => [localCustomer, ...prev]);
         setCustomerId(queued.localCustomerId);
-        setProvisionalSuccess(`📱 Cliente provisional guardado en el teléfono: ${queued.name}. Se sincronizará automáticamente al detectar internet.`);
+        showProvisionalToast(`Cliente provisional guardado en el teléfono: ${queued.name}.${photoNote} Se sincronizará automáticamente al detectar internet.`);
         setShowProvisionalModal(false);
         setProvisionalForm({ name: '', phone: '', addressReference: '' });
-        setTimeout(() => setProvisionalSuccess(''), 10000);
+        resetProvisionalPhoto(!keepPreview);
       }
     } catch (err) {
       setProvisionalError(err instanceof Error ? err.message : 'Error al registrar cliente provisional.');
@@ -1455,12 +1597,20 @@ export function SalesPage({
           'pricing', 'resolve', customerId, it.presentationId, it.quantity
         ]);
         let resolvedPrice = livePriceData?.unitPrice ? Number(livePriceData.unitPrice) : 0;
+        let resolvedSpecialPriceId: string | null = livePriceData?.specialPriceId ?? null;
+        let resolvedPriceVersionId: string | undefined = livePriceData?.priceVersionId;
+        let resolvedPriceTierId: string | null = livePriceData?.priceTierId ?? null;
 
         // 2. Si no, consultar el catálogo local (IndexedDB) con precios especiales del cliente
         if (!resolvedPrice) {
           const offlineDecision = await resolveOfflinePrice(customerId, it.presentationId, it.quantity);
           if (offlineDecision && offlineDecision.unitPrice > 0) {
             resolvedPrice = offlineDecision.unitPrice;
+            if (offlineDecision.source === 'CUSTOMER_SPECIAL_PRICE') {
+              resolvedSpecialPriceId = offlineDecision.specialPriceId ?? null;
+            }
+            resolvedPriceVersionId = offlineDecision.priceVersionId ?? undefined;
+            resolvedPriceTierId = offlineDecision.priceTierId ?? null;
           }
         }
 
@@ -1474,6 +1624,9 @@ export function SalesPage({
           quantity: it.quantity,
           productId: pres?.productId ?? pres?.product?.id,
           unitPrice: resolvedPrice,
+          priceVersionId: resolvedPriceVersionId,
+          priceTierId: resolvedPriceTierId,
+          specialPriceId: resolvedSpecialPriceId,
         };
       }));
 
@@ -1809,6 +1962,13 @@ export function SalesPage({
       };
     };
 
+    // Regla de Primera Coordenada Canónica: Reutilizar de inmediato la primera coordenada registrada
+    if (visitFallback) {
+      registerVisit.mutate(visitFallback);
+      setVisitCapturing(false);
+      return;
+    }
+
     try {
       const location = await captureCurrentLocation('registrar la visita sin compra', {
         fallbackLocation: visitFallback,
@@ -1896,6 +2056,13 @@ export function SalesPage({
       customerId.startsWith('provisional-') ||
       availableCustomers.some(c => c.id === customerId && (c.registrationState === 'PROVISIONAL' || (c as any).isProvisional));
     const isOffline = isProvisional || snapshot.mode === 'FORCE_OFFLINE' || snapshot.state === 'OFFLINE' || snapshot.state === 'DEGRADED' || !navigator.onLine;
+
+    // Regla de Primera Coordenada Canónica: Reutilizar de inmediato la primera coordenada registrada
+    if (customerFallback) {
+      create.mutate(customerFallback);
+      setIsCapturingLocation(false);
+      return;
+    }
 
     try {
       const location = await captureCurrentLocation('confirmar la venta', {
@@ -2482,9 +2649,28 @@ export function SalesPage({
         </div>
       )}
 
-      {provisionalSuccess && (
-        <div className="alert success" style={{ margin: '0.65rem 0', fontSize: '0.88rem' }}>
-          {provisionalSuccess}
+      {selectedCustomer && (canCaptureHousePhoto || Boolean(selectedCustomer.housePhotoUrl)) && (
+        <div style={{ margin: '0.25rem 0 0.65rem 0', display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setPhotoModalCustomer(selectedCustomer)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              fontSize: '0.82rem',
+              padding: '0.32rem 0.7rem',
+              color: selectedCustomer.housePhotoUrl ? '#16a34a' : '#0369a1',
+              borderColor: selectedCustomer.housePhotoUrl ? '#bbf7d0' : '#bae6fd',
+              backgroundColor: selectedCustomer.housePhotoUrl ? '#f0fdf4' : '#f0f9ff',
+              fontWeight: 600,
+            }}
+            title={selectedCustomer.housePhotoUrl ? 'Ver o actualizar foto de fachada' : 'Registrar foto de fachada'}
+          >
+            <Camera size={14} strokeWidth={2} />
+            <span>{selectedCustomer.housePhotoUrl ? 'Ver Fachada ✓' : '📸 Registrar Fachada'}</span>
+          </button>
         </div>
       )}
 
@@ -2548,11 +2734,11 @@ export function SalesPage({
           {presentations.map(presentation => (
             <option key={presentation.id} value={presentation.id}>
               {presentation.product.code} · {presentation.product.name} · {presentation.name}
-              {presentation.stockInfo ? ` (En camión: ${presentation.stockInfo.quantity} ${presentation.stockInfo.unit})` : ''}
+              {presentation.stockInfo ? ` (En camión: ${formatWholeUnits(presentation.stockInfo.quantity)} ${presentation.stockInfo.unit})` : ''}
             </option>
           ))}
         </select></label>
-        <label>Cantidad<input required type="number" min="0.0001" step="0.0001" value={item.quantity} onChange={event => setItems(current => current.map((row, position) => position === index ? { ...row, quantity: Number(event.target.value) } : row))} /></label>
+        <label>Cantidad<input required type="number" min="1" step="1" inputMode="numeric" value={item.quantity} onChange={event => setItems(current => current.map((row, position) => position === index ? { ...row, quantity: toWholeInt(event.target.value) } : row))} /></label>
         <ItemPriceBadge customerId={customerId} presentationId={item.presentationId} quantity={item.quantity} fallbackPrice={resolveLocalPrice(item.presentationId, item.quantity, priceLists.data)} />
         {items.length > 1 && <button type="button" className="secondary" onClick={() => setItems(current => current.filter((_row, position) => position !== index))}>Quitar</button>}
       </div>)}</div>
@@ -3236,6 +3422,70 @@ export function SalesPage({
               />
             </label>
 
+            {canCaptureHousePhoto && (
+              <div
+                className="wide"
+                style={{
+                  border: '1px dashed #94a3b8',
+                  borderRadius: '8px',
+                  padding: '0.65rem 0.75rem',
+                  background: '#f8fafc',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.84rem', fontWeight: 600, color: '#0f172a', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <Camera size={15} /> Foto de fachada (opcional)
+                  </span>
+                  <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                    <input
+                      ref={provisionalPhotoInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      style={{ display: 'none' }}
+                      onChange={handleProvisionalPhotoChange}
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
+                      disabled={provisionalLoading || provisionalPhotoProcessing}
+                      onClick={() => provisionalPhotoInputRef.current?.click()}
+                    >
+                      {provisionalPhotoProcessing
+                        ? 'Procesando…'
+                        : provisionalPhotoPreview
+                          ? 'Cambiar foto'
+                          : '📸 Tomar / elegir foto'}
+                    </button>
+                    {provisionalPhotoPreview && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        style={{ fontSize: '0.78rem', padding: '0.3rem 0.6rem', color: '#b91c1c', borderColor: '#fca5a5' }}
+                        disabled={provisionalLoading}
+                        onClick={() => resetProvisionalPhoto(true)}
+                      >
+                        Quitar
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {provisionalPhotoPreview && (
+                  <div style={{ marginTop: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <img
+                      src={provisionalPhotoPreview}
+                      alt="Vista previa de fachada"
+                      style={{ width: '72px', height: '54px', objectFit: 'cover', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                    />
+                    <small style={{ color: '#475569', fontSize: '0.76rem' }}>
+                      Lista para guardar ({provisionalPhotoSizeKb ?? 0} KB)
+                    </small>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Detección y sugerencia de clientes duplicados en tiempo real */}
             {localDuplicateCandidates.length > 0 && (
               <div
@@ -3289,8 +3539,8 @@ export function SalesPage({
                           setCustomerId(candidate.id);
                           setShowProvisionalModal(false);
                           setProvisionalForm({ name: '', phone: '', addressReference: '' });
-                          setProvisionalSuccess(`✅ Seleccionado cliente existente: ${candidate.name} (${candidate.code || 'CLI'})`);
-                          setTimeout(() => setProvisionalSuccess(''), 8000);
+                          resetProvisionalPhoto(true);
+                          showProvisionalToast(`Seleccionado cliente existente: ${candidate.name} (${candidate.code || 'CLI'})`);
                         }}
                       >
                         👉 Usar este cliente
@@ -3314,7 +3564,10 @@ export function SalesPage({
               <button 
                 type="button" 
                 className="secondary" 
-                onClick={() => setShowProvisionalModal(false)}
+                onClick={() => {
+                  setShowProvisionalModal(false);
+                  resetProvisionalPhoto(true);
+                }}
                 disabled={provisionalLoading}
               >
                 Cancelar
@@ -3488,6 +3741,38 @@ export function SalesPage({
             </button>
           </div>
         </div>
+      </div>
+    )}
+    {photoModalCustomer && (
+      <CustomerHousePhotoModal
+        customerId={photoModalCustomer.id}
+        customerName={photoModalCustomer.name}
+        customerCode={photoModalCustomer.code}
+        currentPhotoUrl={photoModalCustomer.housePhotoUrl}
+        canCapture={canCaptureHousePhoto}
+        isAdmin={canDeleteHousePhoto}
+        onClose={() => setPhotoModalCustomer(null)}
+        onSuccess={() => {
+          void queryClient.invalidateQueries({ queryKey: ['customers'] });
+        }}
+      />
+    )}
+    {provisionalSuccess && (
+      <div
+        className={`status-toast-floating${provisionalToastClosing ? ' closing' : ''}`}
+        role="status"
+        aria-live="polite"
+      >
+        <CheckCircle2 size={20} strokeWidth={2.2} className="status-toast-icon" />
+        <p className="status-toast-message">{provisionalSuccess}</p>
+        <button
+          type="button"
+          className="status-toast-close"
+          onClick={dismissProvisionalToast}
+          aria-label="Cerrar aviso"
+        >
+          <X size={16} strokeWidth={2.2} />
+        </button>
       </div>
     )}
   </main>;

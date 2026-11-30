@@ -7,6 +7,7 @@ import gt.com.aguapura.application.dto.settlement.SettlementResponse;
 import gt.com.aguapura.application.services.SettlementApplicationService;
 import gt.com.aguapura.application.services.AuditApplicationService;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -16,10 +17,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -35,8 +39,11 @@ public class SettlementController {
 
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMINISTRADOR','SUPERVISOR','BODEGA','VENDEDOR')")
-    public List<SettlementResponse> findAll(@AuthenticationPrincipal Jwt jwt) {
-        return service.findAll(actor(jwt), sellerOnly(jwt));
+    public List<SettlementResponse> findAll(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return service.findAll(actor(jwt), sellerOnly(jwt), Optional.ofNullable(from), Optional.ofNullable(to));
     }
 
     @PostMapping("/{loadId}/calculate")

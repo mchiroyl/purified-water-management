@@ -2,15 +2,19 @@ package gt.com.aguapura.application.services;
 
 import gt.com.aguapura.application.dto.settlement.CashDeliveryRequest;
 import gt.com.aguapura.application.dto.settlement.SettlementResponse;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.SettlementPort;
 import gt.com.aguapura.domain.exceptions.BusinessException;
 import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import gt.com.aguapura.domain.settlement.SettlementCalculator;
 import gt.com.aguapura.domain.settlement.SettlementClosePolicy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -20,6 +24,9 @@ import java.util.UUID;
 public class SettlementApplicationService {
     private final SettlementPort persistence;
     private final ItineraryApplicationService itineraryService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
 
     @org.springframework.beans.factory.annotation.Autowired
     public SettlementApplicationService(SettlementPort persistence,
@@ -51,8 +58,10 @@ public class SettlementApplicationService {
         String status = !blockers.isEmpty() ? "PENDING"
                 : physicalDifference.signum() == 0 && monetaryDifference.signum() == 0
                 ? "BALANCED" : "WITH_DIFFERENCE";
-        return response(persistence.saveCalculation(new SettlementPort.NewCalculation(UUID.randomUUID(),
+        var saved = response(persistence.saveCalculation(new SettlementPort.NewCalculation(UUID.randomUUID(),
                 source, status, monetaryDifference, physicalDifference, List.copyOf(blockers), items)));
+        publishSettlementEvent();
+        return saved;
     }
 
     @Transactional
@@ -71,6 +80,7 @@ public class SettlementApplicationService {
                 // Non-blocking auto-closure to ensure settlement close completes
             }
         }
+        publishSettlementEvent();
         return closed;
     }
 
@@ -84,6 +94,7 @@ public class SettlementApplicationService {
         } else {
             persistence.addCashDelivery(loadId, actorId, deviceId, request.amount(), request.notes().trim());
             persistence.reconcileClosedSettlementCash(loadId);
+            publishSettlementEvent();
             return response(persistence.findSettlementByRouteLoadId(loadId));
         }
     }
@@ -96,13 +107,26 @@ public class SettlementApplicationService {
             return calculate(loadId, 0, actorId, false);
         } else {
             persistence.reconcileClosedSettlementCash(loadId);
+            publishSettlementEvent();
             return response(persistence.findSettlementByRouteLoadId(loadId));
+        }
+    }
+
+    private void publishSettlementEvent() {
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("SETTLEMENT_UPDATED", "dashboard", "settlements", "loads"));
         }
     }
 
     @Transactional(readOnly = true)
     public List<SettlementResponse> findAll(UUID actorId, boolean restrictedToSeller) {
-        return persistence.findAll(restrictedToSeller ? Optional.of(actorId) : Optional.empty())
+        return findAll(actorId, restrictedToSeller, Optional.empty(), Optional.empty());
+    }
+
+    @Transactional(readOnly = true)
+    public List<SettlementResponse> findAll(UUID actorId, boolean restrictedToSeller,
+                                            Optional<LocalDate> from, Optional<LocalDate> to) {
+        return persistence.findAll(restrictedToSeller ? Optional.of(actorId) : Optional.empty(), from, to)
                 .stream().map(this::response).toList();
     }
 

@@ -11,6 +11,7 @@ import {
   Boxes,
 } from 'lucide-react';
 import type { SessionUser } from '../../features/auth/types';
+import { formatWholeUnits } from '../../utils/formatUnits';
 
 type DashboardAlert = { code: string; severity: string; title: string; count: number };
 type Dashboard = {
@@ -296,7 +297,7 @@ export function WarehouseDashboard({
                 <div>
                   <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Unidades Disponibles</span>
                   <strong style={{ fontSize: '1.65rem', color: '#0f172a', display: 'block', fontFeatureSettings: '"tnum"', marginTop: '0.2rem' }}>
-                    {Number(b.quantityBaseUnits).toLocaleString('es-GT')} <span style={{ fontSize: '0.9rem', color: '#64748b', fontWeight: 500 }}>{b.baseUnitCode}</span>
+                    {formatWholeUnits(b.quantityBaseUnits)} <span style={{ fontSize: '0.9rem', color: '#64748b', fontWeight: 500 }}>{b.baseUnitCode}</span>
                   </strong>
                 </div>
               </article>
@@ -366,7 +367,7 @@ export function WarehouseDashboard({
                       Carga: <strong>#{load.loadNumber}</strong> · Vendedor: {load.sellerReceivedByUsername || 'Por asignar'} · Fecha: {load.plannedDate}
                     </div>
                     <div style={{ fontSize: '0.76rem', color: '#475569', marginTop: '0.2rem' }}>
-                      {load.items.map(it => `${it.quantityBaseUnits} ${it.baseUnitCode} de ${it.productName}`).join(', ')}
+                      {load.items.map(it => `${formatWholeUnits(it.quantityBaseUnits)} ${it.baseUnitCode} de ${it.productName}`).join(', ')}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -392,7 +393,7 @@ export function WarehouseDashboard({
                       {isStarted ? 'En ruta' : isReceived ? 'Recibido por vendedor' : isConfirmed ? 'Salida confirmada' : isPrepared ? 'Preparada' : load.status}
                     </span>
                     <strong style={{ display: 'block', fontSize: '1rem', fontFeatureSettings: '"tnum"', color: '#0f172a' }}>
-                      {totalUnits} unidades
+                      {formatWholeUnits(totalUnits)} unidades
                     </strong>
                     <Link to="/loads" className="secondary" style={{ fontSize: '0.74rem', padding: '0.2rem 0.55rem', textDecoration: 'none', display: 'inline-block', marginTop: '0.25rem' }}>
                       Gestionar despacho
@@ -423,7 +424,7 @@ export function WarehouseDashboard({
             {dashboard.pendingReturns} devoluciones por verificar
           </span>
           <span style={{ padding: '0.35rem 0.65rem', borderRadius: '0.375rem', fontSize: '0.78rem', background: '#f1f5f9', color: '#334155' }}>
-            {dashboard.approvedWasteUnits} unidades de merma aprobadas hoy
+            {formatWholeUnits(dashboard.approvedWasteUnits)} unidades de merma aprobadas hoy
           </span>
         </div>
       </section>

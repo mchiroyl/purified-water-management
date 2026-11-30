@@ -1,7 +1,9 @@
 package gt.com.aguapura.application.dto.waste;
 
+import gt.com.aguapura.application.dto.validation.WholeNumber;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -24,9 +26,9 @@ public record CreateWasteRequest(
     public record Item(
             @NotNull UUID wasteTypeId,
             @NotNull UUID presentationId,
-            @NotNull @DecimalMin(value = "0.0001") BigDecimal presentationQuantity,
-            @NotNull @DecimalMin(value = "0.0001") BigDecimal reportedDamagedUnits,
-            @NotNull @DecimalMin(value = "0") BigDecimal recoverableUnits) {
+            @NotNull @DecimalMin("1") @Digits(integer = 14, fraction = 4) @WholeNumber BigDecimal presentationQuantity,
+            @NotNull @DecimalMin("1") @Digits(integer = 14, fraction = 4) @WholeNumber BigDecimal reportedDamagedUnits,
+            @NotNull @DecimalMin("0") @Digits(integer = 14, fraction = 4) @WholeNumber BigDecimal recoverableUnits) {
     }
 
     public record Evidence(

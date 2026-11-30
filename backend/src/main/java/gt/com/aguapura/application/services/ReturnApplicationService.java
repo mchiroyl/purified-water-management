@@ -3,10 +3,13 @@ package gt.com.aguapura.application.services;
 import gt.com.aguapura.application.dto.returns.ConfirmReturnReceiptRequest;
 import gt.com.aguapura.application.dto.returns.CreateReturnRequest;
 import gt.com.aguapura.application.dto.returns.ReturnResponse;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.ReturnPort;
 import gt.com.aguapura.domain.exceptions.BusinessException;
 import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import gt.com.aguapura.domain.returns.ReturnReceiptPolicy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +26,9 @@ public class ReturnApplicationService {
     private static final Set<String> TYPES = Set.of("UNSOLD_GOOD", "CUSTOMER_RETURN");
     private final ReturnPort persistence;
     private final InventoryApplicationService inventory;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
 
     public ReturnApplicationService(ReturnPort persistence, InventoryApplicationService inventory) {
         this.persistence = persistence;
@@ -60,9 +66,13 @@ public class ReturnApplicationService {
             return new ReturnPort.NewItem(UUID.randomUUID(), presentation, row.presentationQuantity(),
                     row.presentationQuantity().multiply(presentation.conversionFactor()));
         }).toList();
-        return response(persistence.create(new ReturnPort.NewReturn(request.clientReference(),
+        var created = response(persistence.create(new ReturnPort.NewReturn(request.clientReference(),
                 request.clientReference(), request.returnType(), route, request.customerId(), request.saleId(),
                 actorId, deviceId, request.reason().trim(), request.reportedAtLocal(), items)));
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard"));
+        }
+        return created;
     }
 
     @Transactional(readOnly = true)
@@ -106,6 +116,9 @@ public class ReturnApplicationService {
                                 "Recepción de devolución de cliente", "RETURN", id, actorId, deviceId);
                     }
                 });
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard", "inventory"));
+        }
         return response(receipt);
     }
 

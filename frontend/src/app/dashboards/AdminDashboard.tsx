@@ -1,32 +1,25 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  TrendingUp,
-  Receipt,
   CreditCard,
-  BarChart3,
   ShieldCheck,
   ShieldAlert,
-  AlertTriangle,
   Truck,
   Warehouse,
-  User,
   RefreshCw,
   CheckCircle2,
   DollarSign,
   ArrowRight,
   PlusCircle,
-  PackageCheck,
-  Clock,
-  Sparkles,
   Droplets,
-  Percent,
   Calendar,
   Search,
 } from 'lucide-react';
 import { PageHeader } from '../PageHeader';
-import { SalesRankingChart, DebtorChart, LoanedGarrafonsChart } from './GerentialCharts';
-import type { ChartSale, RouteBalance } from './GerentialCharts';
+import { DebtorChart, LoanedGarrafonsChart } from './GerentialCharts';
+import type { ChartSale, RouteBalance, ChartCredit } from './GerentialCharts';
+import type { DashboardStreamStatus } from '../../features/dashboard/useDashboardStream';
+import { formatWholeUnits } from '../../utils/formatUnits';
 
 type DashboardAlert = { code: string; severity: string; title: string; count: number };
 type Dashboard = {
@@ -98,26 +91,98 @@ function money(value: number, currency = 'GTQ'): string {
   return `${currency === 'GTQ' ? 'Q' : `${currency} `}${Number(value || 0).toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+export type DashboardSummary = {
+  generatedAt: string;
+  timezone: string;
+  currencyCode: string;
+  fromDate: string;
+  toDate: string;
+  operational: Dashboard;
+  salesCount: number;
+  salesTotal: number;
+  avgTicket: number;
+  totalUnits: number;
+  creditPlaced: number;
+  activeRoutes: number;
+  completedRoutes: number;
+  cashRecoveryPct: number;
+  centralWarehouseValue: number;
+  streetStockValue: number;
+  companyTotalValue: number;
+  topSellers: { sellerName: string; cashTotal: number; creditTotal: number; total: number }[];
+  productMix: { productName: string; units: number; percentage: number }[];
+  creditSeriesWeek: ChartCredit[];
+  creditSeriesMonth: ChartCredit[];
+  routeSummaries: {
+    loadId: string;
+    loadNumber: string;
+    routeId: string;
+    routeCode: string;
+    routeName: string;
+    plannedDate: string;
+    loadStatus: string;
+    sellerName: string;
+    totalLoaded: number;
+    totalSold: number;
+    remainingOnTruck: number;
+    unitLabel: string;
+    salesTotal: number;
+    deliveredCash: number;
+    monetaryDifference: number;
+    settlementStatus?: string | null;
+    physicalDifferenceTotal: number;
+  }[];
+  problematicSettlements: {
+    id: string;
+    routeLoadId: string;
+    loadNumber: string;
+    routeCode: string;
+    routeName: string;
+    sellerName: string;
+    status: string;
+    monetaryDifference: number;
+    physicalDifferenceTotal: number;
+  }[];
+};
+
+type PeriodFilter = 'Día' | 'Ayer' | 'Semana' | 'Mes' | 'Personalizado';
+
 interface AdminDashboardProps {
   data: Dashboard;
-  loads: RouteLoad[];
+  summary?: DashboardSummary;
+  loads?: RouteLoad[];
   locations: Location[];
-  sales: Sale[];
-  products: Product[];
-  priceLists: PriceList[];
+  sales?: Sale[];
+  products?: Product[];
+  priceLists?: PriceList[];
   settlements?: Settlement[];
+  periodFilter?: PeriodFilter;
+  onPeriodChange?: (p: PeriodFilter) => void;
+  customStartDate?: string;
+  onCustomStartChange?: (val: string) => void;
+  customEndDate?: string;
+  onCustomEndChange?: (val: string) => void;
+  streamStatus?: DashboardStreamStatus;
   isRefreshing: boolean;
   onRefresh: () => void;
 }
 
 export function AdminDashboard({
   data,
-  loads,
+  summary,
+  loads = [],
   locations,
-  sales,
-  products,
-  priceLists,
+  sales = [],
+  products = [],
+  priceLists = [],
   settlements = [],
+  periodFilter: controlledPeriod,
+  onPeriodChange,
+  customStartDate: controlledCustomStart,
+  onCustomStartChange,
+  customEndDate: controlledCustomEnd,
+  onCustomEndChange,
+  streamStatus,
   isRefreshing,
   onRefresh,
 }: AdminDashboardProps) {
@@ -135,10 +200,17 @@ export function AdminDashboard({
   yesterday.setDate(now.getDate() - 1);
   const yesterdayStr = toLocalDateStr(yesterday);
 
-  const [periodFilter, setPeriodFilter] = useState<'Día' | 'Ayer' | 'Semana' | 'Mes' | 'Personalizado'>('Día');
-  const [customStartDate, setCustomStartDate] = useState<string>(yesterdayStr);
-  const [customEndDate, setCustomEndDate] = useState<string>('');
+  const [internalPeriod, setInternalPeriod] = useState<PeriodFilter>('Día');
+  const [internalCustomStart, setInternalCustomStart] = useState<string>(yesterdayStr);
+  const [internalCustomEnd, setInternalCustomEnd] = useState<string>('');
   const [sellerSearch, setSellerSearch] = useState<string>('');
+
+  const periodFilter = controlledPeriod ?? internalPeriod;
+  const setPeriodFilter = onPeriodChange ?? setInternalPeriod;
+  const customStartDate = controlledCustomStart ?? internalCustomStart;
+  const setCustomStartDate = onCustomStartChange ?? setInternalCustomStart;
+  const customEndDate = controlledCustomEnd ?? internalCustomEnd;
+  const setCustomEndDate = onCustomEndChange ?? setInternalCustomEnd;
 
   const customRangeLabel = useMemo(() => {
     if (customEndDate && customEndDate !== customStartDate) {
@@ -185,11 +257,15 @@ export function AdminDashboard({
   }
 
   const centralBalances = centralWarehouse?.balances ?? [];
-  const centralWarehouseValue = centralBalances.reduce((acc, b) => acc + (Number(b.quantityBaseUnits || 0) * getProductPrice(b.productId)), 0);
-  const streetStockValue = Array.from(streetStockMap.entries()).reduce((acc, [productId, item]) => {
-    return acc + (Number(item.totalQty || 0) * getProductPrice(productId));
-  }, 0);
-  const companyTotalValue = centralWarehouseValue + streetStockValue;
+  const centralWarehouseValue = summary
+    ? Number(summary.centralWarehouseValue || 0)
+    : centralBalances.reduce((acc, b) => acc + (Number(b.quantityBaseUnits || 0) * getProductPrice(b.productId)), 0);
+  const streetStockValue = summary
+    ? Number(summary.streetStockValue || 0)
+    : Array.from(streetStockMap.entries()).reduce((acc, [productId, item]) => {
+        return acc + (Number(item.totalQty || 0) * getProductPrice(productId));
+      }, 0);
+  const companyTotalValue = summary ? Number(summary.companyTotalValue || 0) : (centralWarehouseValue + streetStockValue);
 
   // 3. Ventas filtradas dinámicamente por período (Día, Ayer, Semana, Mes, Personalizado)
   const periodFilteredSales = useMemo(() => {
@@ -230,37 +306,42 @@ export function AdminDashboard({
     });
   }, [sales, periodFilter, customStartDate, customEndDate, todayStr, yesterdayStr]);
 
-  const periodSalesCount = periodFilteredSales.length;
+  const periodSalesCount = summary ? Number(summary.salesCount || 0) : periodFilteredSales.length;
 
   const periodSalesTotal = useMemo(() => {
+    if (summary) return Number(summary.salesTotal || 0);
     const sum = periodFilteredSales.reduce((acc, s) => acc + Number(s.total || 0), 0);
     if (periodFilter === 'Día' && sum === 0 && data.salesToday > 0) {
       return data.salesToday;
     }
     return sum;
-  }, [periodFilteredSales, periodFilter, data.salesToday]);
+  }, [summary, periodFilteredSales, periodFilter, data.salesToday]);
 
-  const displaySalesCount = periodFilter === 'Día' && periodSalesCount === 0 && data.salesToday > 0
-    ? 1
-    : periodSalesCount;
+  const displaySalesCount = summary
+    ? periodSalesCount
+    : (periodFilter === 'Día' && periodSalesCount === 0 && data.salesToday > 0 ? 1 : periodSalesCount);
 
-  const avgTicket = displaySalesCount > 0 ? (periodSalesTotal / displaySalesCount) : 0;
+  const avgTicket = summary
+    ? Number(summary.avgTicket || 0)
+    : (displaySalesCount > 0 ? (periodSalesTotal / displaySalesCount) : 0);
 
   // Unidades comercializadas en el período
   const periodUnits = useMemo(() => {
+    if (summary) return Number(summary.totalUnits || 0);
     const list = periodFilteredSales.length > 0 ? periodFilteredSales : (periodFilter === 'Día' ? sales.slice(0, 1) : []);
     return list.reduce((acc, s) => {
       return acc + (s.items?.reduce((iAcc, item) => iAcc + Number(item.quantityBaseUnits || item.presentationQuantity || 0), 0) ?? 0);
     }, 0);
-  }, [periodFilteredSales, periodFilter, sales]);
+  }, [summary, periodFilteredSales, periodFilter, sales]);
 
   // Crédito colocado en el período
   const periodCredit = useMemo(() => {
+    if (summary) return Number(summary.creditPlaced || 0);
     return periodFilteredSales.reduce((acc, s) => {
       const cr = s.payments?.filter(p => p.method === 'CREDIT').reduce((pAcc, p) => pAcc + Number(p.amount || 0), 0) ?? 0;
       return acc + cr;
     }, 0);
-  }, [periodFilteredSales]);
+  }, [summary, periodFilteredSales]);
 
   // 4. Auditoría de Liquidaciones y Descuadres
   const safeSettlements = Array.isArray(settlements) ? settlements : [];
@@ -324,18 +405,20 @@ export function AdminDashboard({
 
   // Métricas de rutas para el período seleccionado
   const periodActiveRoutes = useMemo(() => {
+    if (summary) return Number(summary.activeRoutes || 0);
     if (periodFilter === 'Día' && periodFilteredLoads.length === 0) {
       return data.activeRoutes;
     }
     return periodFilteredLoads.filter(l => l.status !== 'SETTLED' && l.status !== 'CLOSED').length;
-  }, [periodFilter, periodFilteredLoads, data.activeRoutes]);
+  }, [summary, periodFilter, periodFilteredLoads, data.activeRoutes]);
 
   const periodCompletedRoutes = useMemo(() => {
+    if (summary) return Number(summary.completedRoutes || 0);
     if (periodFilter === 'Día' && periodFilteredLoads.length === 0) {
       return data.completedRoutes;
     }
     return periodFilteredLoads.filter(l => l.status === 'SETTLED' || l.status === 'CLOSED').length;
-  }, [periodFilter, periodFilteredLoads, data.completedRoutes]);
+  }, [summary, periodFilter, periodFilteredLoads, data.completedRoutes]);
 
   const totalPeriodRoutes = periodActiveRoutes + periodCompletedRoutes;
 
@@ -343,6 +426,7 @@ export function AdminDashboard({
   const cashRecPct = data.expectedCash > 0 ? Math.min(100, Math.round((data.deliveredCash / data.expectedCash) * 100)) : 100;
 
   const periodCashRecPct = useMemo(() => {
+    if (summary) return Number(summary.cashRecoveryPct ?? 100);
     if (periodFilter === 'Día' && periodFilteredLoads.length === 0) {
       return cashRecPct;
     }
@@ -360,10 +444,18 @@ export function AdminDashboard({
       return Math.min(100, Math.round((totalDel / totalExp) * 100));
     }
     return periodCompletedRoutes > 0 ? 100 : cashRecPct;
-  }, [periodFilter, periodFilteredLoads, safeSettlements, cashRecPct, periodCompletedRoutes]);
+  }, [summary, periodFilter, periodFilteredLoads, safeSettlements, cashRecPct, periodCompletedRoutes]);
 
-  // Top vendedores calculados a partir de las ventas reales del período
+  // Top vendedores calculados a partir de las ventas reales del período (o preagregados en PostgreSQL)
   const sellerSalesList = useMemo(() => {
+    if (summary) {
+      return (summary.topSellers ?? []).map(s => ({
+        seller: s.sellerName,
+        total: Number(s.total || 0),
+        cash: Number(s.cashTotal || 0),
+        credit: Number(s.creditTotal || 0),
+      }));
+    }
     const map = new Map<string, { totalCash: number; totalCredit: number }>();
     const targetSales = periodFilteredSales.length > 0 ? periodFilteredSales : (periodFilter === 'Día' && sales.length > 0 ? sales.slice(0, 1) : sales);
 
@@ -387,12 +479,38 @@ export function AdminDashboard({
     })).sort((a, b) => b.total - a.total);
 
     return entries;
-  }, [periodFilteredSales, periodFilter, sales]);
+  }, [summary, periodFilteredSales, periodFilter, sales]);
 
   const maxSellerTotal = Math.max(...sellerSalesList.map(s => s.total), 1);
 
-  // Mezcla de productos calculada dinámicamente con las ventas del período
+  // Mezcla de productos calculada dinámicamente (o preagregada en PostgreSQL)
   const productMix = useMemo(() => {
+    const colors = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4'];
+    if (summary) {
+      if (summary.productMix && summary.productMix.length > 0) {
+        return summary.productMix.map((m, i) => ({
+          name: m.productName,
+          qty: Number(m.units || 0),
+          pct: Number(m.percentage || 0),
+          color: colors[i % colors.length],
+        }));
+      }
+      const balMap = new Map<string, number>();
+      centralBalances.forEach(b => {
+        balMap.set(b.productName, (balMap.get(b.productName) || 0) + Number(b.quantityBaseUnits || 0));
+      });
+      const balTotal = Array.from(balMap.values()).reduce((a, b) => a + b, 0);
+      if (balTotal === 0) {
+        return [{ name: 'Garrafón 20L', qty: 0, pct: 100, color: '#2563eb' }];
+      }
+      return Array.from(balMap.entries()).map(([name, qty], i) => ({
+        name,
+        qty,
+        pct: Math.round((qty / balTotal) * 100),
+        color: colors[i % colors.length],
+      })).sort((a, b) => b.pct - a.pct);
+    }
+
     const map = new Map<string, number>();
     const targetSales = periodFilteredSales.length > 0 ? periodFilteredSales : (periodFilter === 'Día' && sales.length > 0 ? sales.slice(0, 1) : sales);
 
@@ -405,7 +523,6 @@ export function AdminDashboard({
     });
 
     const totalQty = Array.from(map.values()).reduce((a, b) => a + b, 0);
-    const colors = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4'];
 
     if (totalQty === 0) {
       const balMap = new Map<string, number>();
@@ -432,7 +549,19 @@ export function AdminDashboard({
       pct: Math.round((qty / totalQty) * 100),
       color: colors[i % colors.length],
     })).sort((a, b) => b.pct - a.pct);
-  }, [periodFilteredSales, periodFilter, sales, centralBalances]);
+  }, [summary, periodFilteredSales, periodFilter, sales, centralBalances]);
+
+  const filteredSummaryRoutes = useMemo(() => {
+    if (!summary) return null;
+    const rows = summary.routeSummaries ?? [];
+    if (!sellerSearch.trim()) return rows;
+    const q = sellerSearch.toLowerCase().trim();
+    return rows.filter(r =>
+      (r.sellerName || '').toLowerCase().includes(q) ||
+      (r.routeName || r.routeCode || '').toLowerCase().includes(q) ||
+      String(r.loadNumber).toLowerCase().includes(q)
+    );
+  }, [summary, sellerSearch]);
 
   return (
     <div style={{ maxWidth: '1280px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -587,6 +716,35 @@ export function AdminDashboard({
             </span>
           </div>
 
+          {/* Indicador SSE en tiempo real */}
+          {streamStatus && streamStatus !== 'idle' && (
+            <span
+              title="Actualización en tiempo real mediante Server-Sent Events"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                padding: '0.3rem 0.6rem',
+                borderRadius: '9999px',
+                background: streamStatus === 'connected' ? '#ecfdf5' : '#f1f5f9',
+                color: streamStatus === 'connected' ? '#047857' : '#64748b',
+                border: `1px solid ${streamStatus === 'connected' ? '#a7f3d0' : '#e2e8f0'}`,
+              }}
+            >
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  background: streamStatus === 'connected' ? '#10b981' : '#94a3b8',
+                }}
+              />
+              {streamStatus === 'connected' ? 'En vivo' : streamStatus === 'paused' ? 'En pausa' : 'Reconectando'}
+            </span>
+          )}
+
           {/* Botón Sincronizar */}
           <button 
             type="button"
@@ -740,7 +898,7 @@ export function AdminDashboard({
               fontFeatureSettings: '"tnum"',
               margin: '0.2rem 0 0.1rem',
             }}>
-              {periodUnits.toLocaleString('es-GT')}
+              {formatWholeUnits(periodUnits)}
             </div>
             <span style={{ fontSize: '0.73rem', color: '#94a3b8' }}>
               {periodFilter === 'Día' 
@@ -1159,7 +1317,95 @@ export function AdminDashboard({
                 </tr>
               </thead>
               <tbody>
-                {periodFilteredLoads.length > 0 ? (
+                {filteredSummaryRoutes !== null ? (
+                  filteredSummaryRoutes.length > 0 ? (
+                    filteredSummaryRoutes.map((row, i) => {
+                      const isSettled = row.loadStatus === 'SETTLED' || row.loadStatus === 'CLOSED' || row.settlementStatus === 'CLOSED';
+                      const isWithDiff = row.settlementStatus === 'WITH_DIFFERENCE' || (row.settlementStatus && Math.abs(row.monetaryDifference) > 0.01);
+                      return (
+                        <tr key={row.loadId} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                          <td style={{ padding: '0.75rem 0.85rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                              <div style={{
+                                width: '32px', height: '32px', borderRadius: '50%', background: '#eff6ff',
+                                color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                fontWeight: 700, fontSize: '0.78rem',
+                              }}>
+                                {(row.sellerName || 'V').slice(0, 2).toUpperCase()}
+                              </div>
+                              <div>
+                                <strong style={{ color: '#0f172a', display: 'block' }}>{row.sellerName}</strong>
+                                <span style={{ color: '#64748b', fontSize: '0.72rem' }}>
+                                  Camión #0{i + 1} · Carga #{row.loadNumber} {row.plannedDate ? `· ${row.plannedDate.slice(0, 10)}` : ''}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                          <td style={{ padding: '0.75rem 0.85rem' }}>
+                            <span style={{ fontWeight: 600, color: '#1e293b' }}>{row.routeName || row.routeCode}</span>
+                            <div style={{ fontSize: '0.74rem', color: '#334155', marginTop: '2px' }}>
+                              Cargado: <strong>{formatWholeUnits(row.totalLoaded)} {row.unitLabel}</strong> · Vendido: <strong style={{ color: '#0284c7' }}>{formatWholeUnits(row.totalSold)} {row.unitLabel}</strong>
+                            </div>
+                            <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '1px' }}>
+                              En camión: <strong style={{ color: '#047857' }}>{formatWholeUnits(row.remainingOnTruck)} {row.unitLabel}</strong>
+                            </div>
+                          </td>
+                          <td style={{ padding: '0.75rem 0.85rem', textAlign: 'right', fontFeatureSettings: '"tnum"', fontWeight: 700, color: '#0f172a' }}>
+                            {money(row.salesTotal)}
+                          </td>
+                          <td style={{ padding: '0.75rem 0.85rem', textAlign: 'right', fontFeatureSettings: '"tnum"', fontWeight: 700, color: '#047857' }}>
+                            {money(row.deliveredCash)}
+                          </td>
+                          <td style={{
+                            padding: '0.75rem 0.85rem', textAlign: 'right', fontFeatureSettings: '"tnum"', fontWeight: 700,
+                            color: Math.abs(row.monetaryDifference) > 0.01 ? '#b91c1c' : '#059669'
+                          }}>
+                            {money(row.monetaryDifference)}
+                          </td>
+                          <td style={{ padding: '0.75rem 0.85rem', textAlign: 'center' }}>
+                            {isSettled ? (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.55rem', borderRadius: '9999px', fontSize: '0.72rem', fontWeight: 700, background: '#ecfdf5', color: '#059669' }}>
+                                <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#10b981' }} />
+                                CERRADA
+                              </span>
+                            ) : isWithDiff ? (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.55rem', borderRadius: '9999px', fontSize: '0.72rem', fontWeight: 700, background: '#fffbeb', color: '#d97706' }}>
+                                <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#f59e0b' }} />
+                                DIFERENCIA
+                              </span>
+                            ) : row.loadStatus === 'STARTED' ? (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.55rem', borderRadius: '9999px', fontSize: '0.72rem', fontWeight: 700, background: '#eff6ff', color: '#2563eb' }}>
+                                <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#3b82f6' }} />
+                                EN RUTA
+                              </span>
+                            ) : row.loadStatus === 'RECEIVED' ? (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.55rem', borderRadius: '9999px', fontSize: '0.72rem', fontWeight: 700, background: '#f5f3ff', color: '#7c3aed' }}>
+                                <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#8b5cf6' }} />
+                                RECIBIDA
+                              </span>
+                            ) : (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.2rem 0.55rem', borderRadius: '9999px', fontSize: '0.72rem', fontWeight: 700, background: '#f1f5f9', color: '#475569' }}>
+                                <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#94a3b8' }} />
+                                {row.loadStatus}
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ padding: '0.75rem 0.85rem', textAlign: 'center' }}>
+                            <Link to="/settlements" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#2563eb', textDecoration: 'none', padding: '0.25rem 0.55rem', borderRadius: '0.375rem', background: '#eff6ff', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                              Cuadre →
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', padding: '2rem 1rem', color: '#64748b' }}>
+                        No se encontraron rutas para la fecha o filtro seleccionado ({periodFilter === 'Personalizado' ? customRangeLabel : periodFilter}).
+                      </td>
+                    </tr>
+                  )
+                ) : periodFilteredLoads.length > 0 ? (
                   periodFilteredLoads.map((load, i) => {
                     const loadNumClean = String(load.loadNumber).replace(/\D/g, '');
                     const settlement = safeSettlements.find(s => 
@@ -1248,10 +1494,10 @@ export function AdminDashboard({
                         <td style={{ padding: '0.75rem 0.85rem' }}>
                           <span style={{ fontWeight: 600, color: '#1e293b' }}>{load.routeName || load.routeCode}</span>
                           <div style={{ fontSize: '0.74rem', color: '#334155', marginTop: '2px' }}>
-                            Cargado: <strong>{totalLoaded} {unitLabel}</strong> · Vendido: <strong style={{ color: '#0284c7' }}>{totalSold} {unitLabel}</strong>
+                            Cargado: <strong>{formatWholeUnits(totalLoaded)} {unitLabel}</strong> · Vendido: <strong style={{ color: '#0284c7' }}>{formatWholeUnits(totalSold)} {unitLabel}</strong>
                           </div>
                           <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '1px' }}>
-                            En camión: <strong style={{ color: '#047857' }}>{remainingOnTruck} {unitLabel}</strong>
+                            En camión: <strong style={{ color: '#047857' }}>{formatWholeUnits(remainingOnTruck)} {unitLabel}</strong>
                           </div>
                         </td>
 
@@ -1439,7 +1685,7 @@ export function AdminDashboard({
                     </div>
                     <div style={{ textAlign: 'right' }}>
                       <strong style={{ display: 'block', fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>
-                        {Number(b.quantityBaseUnits).toLocaleString('es-GT')}
+                        {formatWholeUnits(b.quantityBaseUnits)}
                       </strong>
                       <span style={{ fontSize: '0.7rem', fontWeight: 600, color: '#64748b' }}>
                         {b.baseUnitCode}
@@ -1467,7 +1713,7 @@ export function AdminDashboard({
                   {Array.from(streetStockMap.entries()).map(([pid, it]) => (
                     <div key={pid} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', marginTop: '0.25rem' }}>
                       <span style={{ color: '#475569' }}>{it.productName}:</span>
-                      <strong style={{ color: '#047857' }}>{Number(it.totalQty).toLocaleString('es-GT')} {it.baseUnitCode}</strong>
+                      <strong style={{ color: '#047857' }}>{formatWholeUnits(it.totalQty)} {it.baseUnitCode}</strong>
                     </div>
                   ))}
                 </div>
@@ -1520,7 +1766,9 @@ export function AdminDashboard({
           routeId: loc.id,
           routeCode: loc.routeCode ?? loc.code,
           routeName: loc.routeName ?? loc.name,
-          sellerName: periodFilteredLoads.find(l => l.routeId === loc.routeId || l.routeCode === loc.routeCode)?.sellerReceivedByUsername,
+          sellerName: summary
+            ? summary.routeSummaries?.find(r => r.routeId === loc.routeId || r.routeCode === loc.routeCode)?.sellerName
+            : periodFilteredLoads.find(l => l.routeId === loc.routeId || l.routeCode === loc.routeCode)?.sellerReceivedByUsername,
           products: (loc.balances ?? []).map(b => ({
             productName: b.productName,
             qty: Number(b.quantityBaseUnits || 0),
@@ -1544,7 +1792,12 @@ export function AdminDashboard({
               gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
               gap: '1rem',
             }}>
-              <DebtorChart sales={chartSales} creditTotal={data.credit} />
+              <DebtorChart
+                sales={chartSales}
+                creditTotal={data.credit}
+                precomputedWeek={summary?.creditSeriesWeek}
+                precomputedMonth={summary?.creditSeriesMonth}
+              />
               <LoanedGarrafonsChart routes={routeBalances} />
             </div>
           </div>

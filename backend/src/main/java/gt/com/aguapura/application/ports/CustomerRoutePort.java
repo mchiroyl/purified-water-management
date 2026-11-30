@@ -14,6 +14,9 @@ public interface CustomerRoutePort {
     CustomerView updateCustomer(UUID id, UpdateCustomer customer);
     void deleteCustomer(UUID id);
     List<CustomerView> findCustomers(Optional<UUID> sellerId);
+    default Optional<CustomerView> findCustomerById(UUID id) {
+        return findCustomers(Optional.empty()).stream().filter(c -> c.id().equals(id)).findFirst();
+    }
     RouteView assignCustomerRoute(NewCustomerRoute assignment);
     boolean routeCodeExists(String code);
     RouteView createRoute(NewRoute route);
@@ -29,6 +32,15 @@ public interface CustomerRoutePort {
     RouteView assignRoute(NewRouteAssignment assignment);
     RouteView unassignRoute(UUID routeId);
     Optional<UUID> findSellerIdByUserId(UUID userId);
+    UUID saveHousePhoto(UUID customerId, String originalName, String mediaType, byte[] content, UUID actorId);
+    void deleteHousePhoto(UUID customerId, UUID actorId);
+    Optional<HousePhotoFile> findHousePhoto(UUID customerId);
+
+    record HousePhotoFile(UUID fileId, String mediaType, byte[] content, String sha256) {
+        public HousePhotoFile(UUID fileId, String mediaType, byte[] content) {
+            this(fileId, mediaType, content, fileId != null ? fileId.toString() : "");
+        }
+    }
 
     record NewCustomer(String code, String name, String normalizedName, String contactName, String phone,
                        String normalizedPhone, String whatsapp, String normalizedWhatsapp,
@@ -50,7 +62,18 @@ public interface CustomerRoutePort {
                         String addressReference, String customerType, String status, boolean creditAllowed,
                         BigDecimal creditLimit, BigDecimal currentBalance, UUID routeId, String routeCode,
                         String routeName, UUID sellerId, String sellerName, String registrationState,
-                        Instant createdAt, BigDecimal confirmedLatitude, BigDecimal confirmedLongitude) {
+                        Instant createdAt, BigDecimal confirmedLatitude, BigDecimal confirmedLongitude,
+                        UUID housePhotoFileId) {
+        public CustomerView(UUID id, String code, String name, String contactName, String phone, String whatsapp,
+                            String addressReference, String customerType, String status, boolean creditAllowed,
+                            BigDecimal creditLimit, BigDecimal currentBalance, UUID routeId, String routeCode,
+                            String routeName, UUID sellerId, String sellerName, String registrationState,
+                            Instant createdAt, BigDecimal confirmedLatitude, BigDecimal confirmedLongitude) {
+            this(id, code, name, contactName, phone, whatsapp, addressReference, customerType, status,
+                    creditAllowed, creditLimit, currentBalance, routeId, routeCode, routeName, sellerId,
+                    sellerName, registrationState, createdAt, confirmedLatitude, confirmedLongitude, null);
+        }
+
         public CustomerView(UUID id, String code, String name, String contactName, String phone, String whatsapp,
                             String addressReference, String customerType, String status, boolean creditAllowed,
                             BigDecimal creditLimit, BigDecimal currentBalance, UUID routeId, String routeCode,
@@ -58,7 +81,7 @@ public interface CustomerRoutePort {
                             Instant createdAt) {
             this(id, code, name, contactName, phone, whatsapp, addressReference, customerType, status,
                     creditAllowed, creditLimit, currentBalance, routeId, routeCode, routeName, sellerId,
-                    sellerName, registrationState, createdAt, null, null);
+                    sellerName, registrationState, createdAt, null, null, null);
         }
     }
     record NewRoute(String code, String name, String description) {}

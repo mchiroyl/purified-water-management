@@ -1,6 +1,7 @@
 import { apiRequest } from '../services/apiClient';
 import { getMobileDatabase } from './SyncContext';
-import { replaceRoutePackage, type RoutePackage } from './mobileDatabase';
+import { replaceRoutePackage, type MobileDatabase, type RoutePackage } from './mobileDatabase';
+import { precacheRouteHousePhotos } from '../features/routes/housePhotoHelper';
 
 export type RoutePackageStatus = {
   isLoaded: boolean;
@@ -14,6 +15,7 @@ export async function downloadAndSaveRoutePackage(routeId: string): Promise<Rout
   const data = await apiRequest<RoutePackage>(`/sync/route-package/${routeId}`);
   const db = await getMobileDatabase();
   await replaceRoutePackage(db, data);
+  await precacheRouteHousePhotos(data.customers);
 
   const statusInfo = {
     routeId,
@@ -77,30 +79,43 @@ export type OfflinePriceDecision = {
   unitPrice: number;
   source: 'CUSTOMER_SPECIAL_PRICE' | 'GENERAL_LIST' | 'FALLBACK';
   isSpecial: boolean;
+  specialPriceId?: string | null;
+  priceVersionId?: string | null;
+  priceTierId?: string | null;
 };
 
 export async function resolveOfflinePrice(
   customerId?: string,
   presentationId?: string,
   quantity = 1,
+  database?: MobileDatabase,
 ): Promise<OfflinePriceDecision | null> {
   if (!presentationId) return null;
   try {
-    const db = await getMobileDatabase();
+    const db = database ?? (await getMobileDatabase());
+
+    const normCustId = customerId?.trim().toLowerCase();
+    const normPresId = presentationId?.trim().toLowerCase();
+    const now = new Date();
 
     // 1. Revisar si el cliente tiene precio especial activo para esta presentación
-    if (customerId) {
+    if (normCustId) {
       const specialPrices = await db.getAll('specialPrices');
-      const special = specialPrices.find(
-        sp => sp.customerId === customerId &&
-              sp.presentationId === presentationId &&
-              sp.status === 'ACTIVE'
-      );
+      const special = specialPrices.find(sp => {
+        const matchCustomer = sp.customerId?.trim().toLowerCase() === normCustId;
+        const matchPres = sp.presentationId?.trim().toLowerCase() === normPresId;
+        const matchStatus = (sp.status || 'ACTIVE').toUpperCase() === 'ACTIVE';
+        const matchValidFrom = !sp.validFrom || new Date(sp.validFrom) <= now;
+        const matchValidTo = !sp.validTo || new Date(sp.validTo) >= now;
+        return matchCustomer && matchPres && matchStatus && matchValidFrom && matchValidTo;
+      });
+
       if (special && Number(special.unitPrice) > 0) {
         return {
           unitPrice: Number(special.unitPrice),
           source: 'CUSTOMER_SPECIAL_PRICE',
           isSpecial: true,
+          specialPriceId: special.id,
         };
       }
     }
@@ -108,7 +123,7 @@ export async function resolveOfflinePrice(
     // 2. Revisar escalas de precios por volumen (Price Tiers)
     const tiers = await db.getAll('priceTiers');
     const matchingTiers = tiers
-      .filter(t => t.presentationId === presentationId)
+      .filter(t => t.presentationId?.trim().toLowerCase() === normPresId)
       .sort((a, b) => Number(b.minBaseUnits) - Number(a.minBaseUnits));
 
     const matchedTier = matchingTiers.find(
@@ -120,15 +135,20 @@ export async function resolveOfflinePrice(
         unitPrice: Number(matchedTier.unitPrice),
         source: 'GENERAL_LIST',
         isSpecial: false,
+        priceTierId: matchedTier.id,
+        priceVersionId: matchedTier.priceVersionId,
       };
     }
 
     // 3. Fallback al tier base si no cuadró en rango exacto
     if (matchingTiers.length > 0 && Number(matchingTiers[matchingTiers.length - 1].unitPrice) > 0) {
+      const baseTier = matchingTiers[matchingTiers.length - 1];
       return {
-        unitPrice: Number(matchingTiers[matchingTiers.length - 1].unitPrice),
+        unitPrice: Number(baseTier.unitPrice),
         source: 'GENERAL_LIST',
         isSpecial: false,
+        priceTierId: baseTier.id,
+        priceVersionId: baseTier.priceVersionId,
       };
     }
 

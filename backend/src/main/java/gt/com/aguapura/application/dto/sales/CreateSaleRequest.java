@@ -1,6 +1,7 @@
 package gt.com.aguapura.application.dto.sales;
 
 import gt.com.aguapura.application.dto.location.GeoLocationRequest;
+import gt.com.aguapura.application.dto.validation.WholeNumber;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -39,7 +40,7 @@ public record CreateSaleRequest(
 
     public record ItemRequest(
             @NotNull UUID presentationId,
-            @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 14, fraction = 4)
+            @NotNull @DecimalMin("1") @Digits(integer = 14, fraction = 4) @WholeNumber
             BigDecimal quantity
     ) {
     }

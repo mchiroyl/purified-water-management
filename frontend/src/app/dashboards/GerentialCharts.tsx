@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { formatWholeUnits } from '../../utils/formatUnits';
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -349,16 +350,25 @@ function buildCreditData(
 export function DebtorChart({
   sales,
   creditTotal,
+  precomputedWeek,
+  precomputedMonth,
 }: {
   sales: ChartSale[];
   creditTotal: number;
+  precomputedWeek?: ChartCredit[];
+  precomputedMonth?: ChartCredit[];
 }) {
   const [period, setPeriod] = useState<'Semana' | 'Mes'>('Semana');
 
-  const data = useMemo(
-    () => buildCreditData(sales, period),
-    [sales, period],
-  );
+  const data = useMemo(() => {
+    if (period === 'Semana' && precomputedWeek && precomputedWeek.length > 0) {
+      return precomputedWeek;
+    }
+    if (period === 'Mes' && precomputedMonth && precomputedMonth.length > 0) {
+      return precomputedMonth;
+    }
+    return buildCreditData(sales, period);
+  }, [sales, period, precomputedWeek, precomputedMonth]);
 
   const maxVal = Math.max(...data.flatMap((d) => [d.issued, d.collected]), 1);
 
@@ -639,7 +649,7 @@ export function LoanedGarrafonsChart({
                       return (
                         <div
                           key={p.productName}
-                          title={`${p.productName}: ${p.qty} uds`}
+                          title={`${p.productName}: ${formatWholeUnits(p.qty)} uds`}
                           style={{
                             width: `${w}%`,
                             height: '100%',
@@ -663,7 +673,7 @@ export function LoanedGarrafonsChart({
                       fontFeatureSettings: '"tnum"',
                     }}
                   >
-                    {row.total.toLocaleString('es-GT')} uds
+                    {formatWholeUnits(row.total)} uds
                   </span>
                 </div>
               );

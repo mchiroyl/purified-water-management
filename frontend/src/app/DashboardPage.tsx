@@ -1,10 +1,12 @@
+import { useMemo, useState, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../services/apiClient';
 import { useOptionalSession } from '../features/auth/SessionContext';
 import { PageHeader } from './PageHeader';
-import { AdminDashboard } from './dashboards/AdminDashboard';
+import { AdminDashboard, type DashboardSummary } from './dashboards/AdminDashboard';
 import { SellerDashboard } from './dashboards/SellerDashboard';
 import { WarehouseDashboard } from './dashboards/WarehouseDashboard';
+import { useDashboardStream } from '../features/dashboard/useDashboardStream';
 
 type DashboardAlert = { code: string; severity: string; title: string; count: number };
 type Dashboard = {
@@ -40,12 +42,6 @@ type Sale = {
   items: SaleItem[]; payments?: Payment[]; createdByUsername?: string; routeLoadId?: string;
 };
 
-type ProductPresentation = { id: string; code: string; name: string; active: boolean };
-type Product = { id: string; code: string; name: string; presentations?: ProductPresentation[] };
-type PriceTier = { id: string; presentationId: string; minimumBaseUnits: number; unitPrice: number };
-type PriceVersion = { id: string; status: string; tiers: PriceTier[] };
-type PriceList = { id: string; status: string; versions: PriceVersion[] };
-
 type SettlementItem = { id: string; productName: string; loadedUnits: number; soldUnits: number; physicalDifference: number };
 type Settlement = {
   id: string;
@@ -65,99 +61,169 @@ type Settlement = {
   items: SettlementItem[];
 };
 
+export type DashboardPeriodFilter = 'Día' | 'Ayer' | 'Semana' | 'Mes' | 'Personalizado';
+
+function toLocalDateStr(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function DashboardPage() {
   const client = useQueryClient();
   const session = useOptionalSession();
   const user = session?.user;
 
-  // Determinar rol operativo para mostrar el panel correspondiente
   const isAdminOrSupervisor = !user || user.roles.some(r => r === 'ADMINISTRADOR' || r === 'SUPERVISOR');
   const isSeller = Boolean(user && user.roles.includes('VENDEDOR') && !isAdminOrSupervisor);
   const isWarehouse = Boolean(user && user.roles.includes('BODEGA') && !isAdminOrSupervisor && !isSeller);
 
-  const products = useQuery({ 
-    queryKey: ['products'], 
-    queryFn: () => apiRequest<Product[]>('/products'),
-    enabled: isAdminOrSupervisor
-  });
-
-  const priceLists = useQuery({ 
-    queryKey: ['pricing', 'lists'], 
-    queryFn: () => apiRequest<PriceList[]>('/pricing/lists'),
-    enabled: isAdminOrSupervisor
-  });
-
-  // Sondeo periódico suave (30s) para administradores en oficina.
-  // Para el vendedor en ruta móvil o durante pruebas unitarias, desactivado (false) para evitar parpadeos o fugas de temporizador
   const isTest = typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test';
-  const pollInterval = (!isTest && isAdminOrSupervisor) ? 30_000 : false;
+  const focusRefetch = !isTest;
+
+  const { todayStr, yesterdayStr, weekStartStr, monthRangeStartStr } = useMemo(() => {
+    const now = new Date();
+    const yest = new Date(now);
+    yest.setDate(now.getDate() - 1);
+    const week = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const monthStart = startOfMonth < thirtyDaysAgo ? startOfMonth : thirtyDaysAgo;
+    return {
+      todayStr: toLocalDateStr(now),
+      yesterdayStr: toLocalDateStr(yest),
+      weekStartStr: toLocalDateStr(week),
+      monthRangeStartStr: toLocalDateStr(monthStart),
+    };
+  }, []);
+
+  const [periodFilter, setPeriodFilter] = useState<DashboardPeriodFilter>('Día');
+  const [customStartDate, setCustomStartDate] = useState<string>(yesterdayStr);
+  const [customEndDate, setCustomEndDate] = useState<string>('');
+
+  const { fromDate, toDate } = useMemo(() => {
+    if (periodFilter === 'Ayer') return { fromDate: yesterdayStr, toDate: yesterdayStr };
+    if (periodFilter === 'Semana') return { fromDate: weekStartStr, toDate: todayStr };
+    if (periodFilter === 'Mes') return { fromDate: monthRangeStartStr, toDate: todayStr };
+    if (periodFilter === 'Personalizado') {
+      const start = customStartDate || yesterdayStr;
+      const end = customEndDate && customEndDate >= start ? customEndDate : start;
+      return { fromDate: start, toDate: end };
+    }
+    return { fromDate: todayStr, toDate: todayStr };
+  }, [periodFilter, customStartDate, customEndDate, todayStr, yesterdayStr, weekStartStr, monthRangeStartStr]);
+
+  const dashboardSummary = useQuery({
+    queryKey: ['dashboard', 'summary', fromDate, toDate],
+    queryFn: () => apiRequest<DashboardSummary>(`/dashboard/summary?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`),
+    enabled: isAdminOrSupervisor,
+    placeholderData: (previousData) => previousData,
+    refetchOnWindowFocus: focusRefetch,
+  });
 
   const dashboard = useQuery({
     queryKey: ['dashboard'],
     queryFn: () => apiRequest<Dashboard>('/dashboard'),
-    refetchInterval: pollInterval,
-    refetchOnWindowFocus: false,
+    enabled: !isAdminOrSupervisor,
+    refetchOnWindowFocus: focusRefetch,
   });
 
   const loads = useQuery({
-    queryKey: ['route-loads'],
-    queryFn: () => apiRequest<RouteLoad[]>('/loads'),
-    refetchInterval: pollInterval,
-    refetchOnWindowFocus: false,
+    queryKey: ['route-loads', isWarehouse ? 'active' : todayStr],
+    queryFn: () => apiRequest<RouteLoad[]>(
+      isWarehouse ? '/loads?activeOnly=true' : `/loads?from=${encodeURIComponent(todayStr)}&to=${encodeURIComponent(todayStr)}`
+    ),
+    enabled: isSeller || isWarehouse,
+    refetchOnWindowFocus: focusRefetch,
   });
 
   const locations = useQuery({
     queryKey: ['inventory', 'locations'],
     queryFn: () => apiRequest<Location[]>('/inventory/locations'),
-    refetchInterval: pollInterval,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: focusRefetch,
   });
 
   const sales = useQuery({
-    queryKey: ['sales'],
-    queryFn: () => apiRequest<Sale[]>('/sales'),
-    refetchInterval: pollInterval,
-    refetchOnWindowFocus: false,
+    queryKey: ['sales', todayStr],
+    queryFn: () => apiRequest<Sale[]>(`/sales?from=${encodeURIComponent(todayStr)}&to=${encodeURIComponent(todayStr)}`),
+    enabled: isSeller,
+    refetchOnWindowFocus: focusRefetch,
   });
 
   const settlements = useQuery({
-    queryKey: ['settlements'],
-    queryFn: () => apiRequest<Settlement[]>('/settlements'),
-    refetchInterval: pollInterval,
-    refetchOnWindowFocus: false,
+    queryKey: ['settlements', todayStr],
+    queryFn: () => apiRequest<Settlement[]>(`/settlements?from=${encodeURIComponent(todayStr)}&to=${encodeURIComponent(todayStr)}`),
+    enabled: isSeller,
+    refetchOnWindowFocus: focusRefetch,
   });
 
-  const isRefreshing = dashboard.isFetching || loads.isFetching || sales.isFetching || locations.isFetching || settlements.isFetching;
+  const invalidateByScopes = useCallback((scopes: string[]) => {
+    const scopeSet = new Set(scopes);
+    if (scopeSet.size === 0 || scopeSet.has('dashboard')) {
+      void client.invalidateQueries({ queryKey: ['dashboard'] });
+    }
+    if (scopeSet.has('inventory')) {
+      void client.invalidateQueries({ queryKey: ['inventory', 'locations'] });
+    }
+    if (scopeSet.has('loads')) {
+      void client.invalidateQueries({ queryKey: ['route-loads'] });
+    }
+    if (scopeSet.has('sales')) {
+      void client.invalidateQueries({ queryKey: ['sales'] });
+    }
+    if (scopeSet.has('settlements')) {
+      void client.invalidateQueries({ queryKey: ['settlements'] });
+    }
+  }, [client]);
+
+  const { status: streamStatus } = useDashboardStream({
+    enabled: !isTest && !isSeller && Boolean(user),
+    onEvent: (evt) => {
+      invalidateByScopes(evt.scopes);
+    },
+    onReconnect: () => {
+      invalidateByScopes(['dashboard', 'inventory', 'loads']);
+    },
+  });
 
   const handleRefresh = () => {
-    client.invalidateQueries({ queryKey: ['dashboard'] });
-    client.invalidateQueries({ queryKey: ['route-loads'] });
-    client.invalidateQueries({ queryKey: ['inventory', 'locations'] });
-    client.invalidateQueries({ queryKey: ['sales'] });
-    client.invalidateQueries({ queryKey: ['settlements'] });
     if (isAdminOrSupervisor) {
-      client.invalidateQueries({ queryKey: ['products'] });
-      client.invalidateQueries({ queryKey: ['pricing', 'lists'] });
+      void client.invalidateQueries({ queryKey: ['dashboard'] });
+      void client.invalidateQueries({ queryKey: ['inventory', 'locations'] });
+      return;
+    }
+    void client.invalidateQueries({ queryKey: ['dashboard'] });
+    void client.invalidateQueries({ queryKey: ['route-loads'] });
+    void client.invalidateQueries({ queryKey: ['inventory', 'locations'] });
+    if (isSeller) {
+      void client.invalidateQueries({ queryKey: ['sales'] });
+      void client.invalidateQueries({ queryKey: ['settlements'] });
     }
   };
 
-  const data = dashboard.data;
+  const data = isAdminOrSupervisor ? dashboardSummary.data?.operational : dashboard.data;
+  const activeError = isAdminOrSupervisor ? dashboardSummary.error : dashboard.error;
+  const isInitialLoading = isAdminOrSupervisor ? (dashboardSummary.isLoading || !data) : (dashboard.isLoading || !data);
+  const isRefreshing = isAdminOrSupervisor
+    ? (dashboardSummary.isFetching || locations.isFetching)
+    : (dashboard.isFetching || loads.isFetching || sales.isFetching || locations.isFetching || settlements.isFetching);
 
   return (
     <main>
-      {dashboard.error && !data && (
+      {activeError && !data && (
         <div className="alert error" style={{ marginBottom: '1.5rem' }}>
-          <strong>Error al cargar panel operativo:</strong> {dashboard.error.message}
+          <strong>Error al cargar panel operativo:</strong> {activeError.message}
         </div>
       )}
 
-      {dashboard.isLoading || !data ? (
+      {isInitialLoading || !data ? (
         <div>
           <div className="section-heading" style={{ marginBottom: '1rem', flexWrap: 'wrap' }}>
-            <PageHeader 
-              eyebrow="Centro de control" 
-              title="Panel operativo" 
-              description="Cargando indicadores de la jornada…" 
+            <PageHeader
+              eyebrow="Centro de control"
+              title="Panel operativo"
+              description="Cargando indicadores de la jornada…"
             />
           </div>
           <div className="panel" style={{ padding: '2.5rem', textAlign: 'center' }}>
@@ -165,7 +231,7 @@ export function DashboardPage() {
           </div>
         </div>
       ) : isSeller && user ? (
-        <SellerDashboard 
+        <SellerDashboard
           user={user}
           dashboard={data}
           loads={loads.data ?? []}
@@ -176,7 +242,7 @@ export function DashboardPage() {
           onRefresh={handleRefresh}
         />
       ) : isWarehouse && user ? (
-        <WarehouseDashboard 
+        <WarehouseDashboard
           user={user}
           dashboard={data}
           loads={loads.data ?? []}
@@ -185,14 +251,17 @@ export function DashboardPage() {
           onRefresh={handleRefresh}
         />
       ) : (
-        <AdminDashboard 
+        <AdminDashboard
           data={data}
-          loads={loads.data ?? []}
+          summary={dashboardSummary.data}
           locations={locations.data ?? []}
-          sales={sales.data ?? []}
-          products={products.data ?? []}
-          priceLists={priceLists.data ?? []}
-          settlements={settlements.data ?? []}
+          periodFilter={periodFilter}
+          onPeriodChange={setPeriodFilter}
+          customStartDate={customStartDate}
+          onCustomStartChange={setCustomStartDate}
+          customEndDate={customEndDate}
+          onCustomEndChange={setCustomEndDate}
+          streamStatus={streamStatus}
           isRefreshing={isRefreshing}
           onRefresh={handleRefresh}
         />

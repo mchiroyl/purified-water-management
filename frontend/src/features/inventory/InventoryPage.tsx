@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../app/PageHeader';
 import { apiRequest } from '../../services/apiClient';
+import { formatWholeUnits, toWholeInt } from '../../utils/formatUnits';
 
 type Balance = {
   productId: string;
@@ -437,9 +438,10 @@ export function InventoryPage({ canManage, view = 'create' }: InventoryPageProps
                 <input
                   required
                   type="number"
-                  step="0.0001"
+                  step="1"
+                  inputMode="numeric"
                   value={adjustment.quantityDelta}
-                  onChange={event => setAdjustment({ ...adjustment, quantityDelta: Number(event.target.value) })}
+                  onChange={event => setAdjustment({ ...adjustment, quantityDelta: toWholeInt(event.target.value) })}
                 />
               </label>
               <label>
@@ -508,7 +510,7 @@ export function InventoryPage({ canManage, view = 'create' }: InventoryPageProps
                                     <span className="inventory-balance-chip" key={balance.productId}>
                                       <span>{balance.productName}:</span>
                                       <strong>
-                                        {Number(balance.quantityBaseUnits).toLocaleString('es-GT')} {balance.baseUnitCode}
+                                        {formatWholeUnits(balance.quantityBaseUnits)} {balance.baseUnitCode}
                                       </strong>
                                       {unitPrice > 0 && (
                                         <span className="chip-price">
@@ -632,7 +634,7 @@ export function InventoryPage({ canManage, view = 'create' }: InventoryPageProps
                                     <span className="inventory-balance-chip" key={balance.productId}>
                                       <span>{balance.productName}:</span>
                                       <strong>
-                                        {Number(balance.quantityBaseUnits).toLocaleString('es-GT')} {balance.baseUnitCode}
+                                        {formatWholeUnits(balance.quantityBaseUnits)} {balance.baseUnitCode}
                                       </strong>
                                       {canManage && unitPrice > 0 && (
                                         <span className="chip-price">
@@ -783,7 +785,7 @@ export function InventoryPage({ canManage, view = 'create' }: InventoryPageProps
                             </div>
                             <strong className={`movement-card-delta ${isPositive ? 'positive' : 'negative'}`}>
                               {isPositive ? '+' : ''}
-                              {Number(item.quantityDelta).toLocaleString('es-GT')}
+                              {formatWholeUnits(item.quantityDelta)}
                             </strong>
                           </div>
 
@@ -801,9 +803,9 @@ export function InventoryPage({ canManage, view = 'create' }: InventoryPageProps
                             <div className="movement-card-balance">
                               <span style={{ color: 'var(--muted)', fontSize: '0.8rem' }}>Saldo: </span>
                               <span style={{ color: 'var(--muted)', fontSize: '0.82rem' }}>
-                                {Number(item.balanceBefore).toLocaleString('es-GT')} →{' '}
+                                {formatWholeUnits(item.balanceBefore)} →{' '}
                               </span>
-                              <strong style={{ color: 'var(--ink)' }}>{Number(item.balanceAfter).toLocaleString('es-GT')}</strong>
+                              <strong style={{ color: 'var(--ink)' }}>{formatWholeUnits(item.balanceAfter)}</strong>
                             </div>
                           </div>
                         </div>
@@ -843,14 +845,14 @@ export function InventoryPage({ canManage, view = 'create' }: InventoryPageProps
                               <td style={{ textAlign: 'right' }}>
                                 <strong className={Number(item.quantityDelta) >= 0 ? 'positive' : 'negative'}>
                                   {Number(item.quantityDelta) > 0 ? '+' : ''}
-                                  {Number(item.quantityDelta).toLocaleString('es-GT')}
+                                  {formatWholeUnits(item.quantityDelta)}
                                 </strong>
                               </td>
                               <td style={{ textAlign: 'right' }}>
                                 <span style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>
-                                  {Number(item.balanceBefore).toLocaleString('es-GT')} →{' '}
+                                  {formatWholeUnits(item.balanceBefore)} →{' '}
                                 </span>
-                                <strong>{Number(item.balanceAfter).toLocaleString('es-GT')}</strong>
+                                <strong>{formatWholeUnits(item.balanceAfter)}</strong>
                               </td>
                             </tr>
                           );

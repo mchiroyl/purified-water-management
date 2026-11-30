@@ -1,7 +1,9 @@
 package gt.com.aguapura.application.dto.waste;
 
+import gt.com.aguapura.application.dto.validation.WholeNumber;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -17,6 +19,6 @@ public record ReviewWasteRequest(
         @NotEmpty @Size(max = 100) @Valid List<ItemApproval> items,
         @NotBlank @Size(max = 500) String notes) {
     public record ItemApproval(@NotNull UUID itemId,
-                               @NotNull @DecimalMin(value = "0") BigDecimal approvedBaseUnits) {
+                               @NotNull @DecimalMin("0") @Digits(integer = 14, fraction = 4) @WholeNumber BigDecimal approvedBaseUnits) {
     }
 }

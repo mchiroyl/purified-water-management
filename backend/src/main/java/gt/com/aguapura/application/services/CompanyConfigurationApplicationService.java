@@ -32,13 +32,16 @@ public class CompanyConfigurationApplicationService {
     public CompanyConfigurationResponse upsert(CompanyConfigurationRequest request) {
         validateTimezone(request.timezone());
         var existing = repository.find().orElse(null);
+        boolean allowPhoto = request.allowSellerHousePhotoRegistration() != null
+                ? request.allowSellerHousePhotoRegistration()
+                : (existing != null && existing.allowSellerHousePhotoRegistration());
         var data = new CompanyConfigurationPersistencePort.CompanyData(existing == null ? null : existing.id(),
                 request.commercialName().trim(), request.legalName().trim(), request.taxId().trim(),
                 request.address().trim(), safe(request.phone()), safe(request.whatsapp()), safe(request.email()),
                 request.currencyCode().toUpperCase(Locale.ROOT), request.timezone(),
                 request.receiptPrefix().toUpperCase(Locale.ROOT), request.nextReceiptNumber(),
                 existing == null ? null : existing.logoFileId(), safe(request.documentLegend()),
-                existing == null ? 0 : existing.version());
+                existing == null ? 0 : existing.version(), allowPhoto);
         return toResponse(repository.save(data));
     }
 
@@ -59,6 +62,6 @@ public class CompanyConfigurationApplicationService {
                 entity.taxId(), entity.address(), entity.phone(), entity.whatsapp(), entity.email(),
                 entity.currencyCode(), entity.timezone(), entity.receiptPrefix(), entity.nextReceiptNumber(),
                 entity.logoFileId(), entity.logoFileId() == null ? null : "/api/company-configuration/logo",
-                entity.documentLegend(), entity.version());
+                entity.documentLegend(), entity.version(), entity.allowSellerHousePhotoRegistration());
     }
 }

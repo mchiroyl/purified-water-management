@@ -5,6 +5,7 @@ import gt.com.aguapura.application.dto.pricing.ResolvePriceRequest;
 import gt.com.aguapura.application.dto.sales.CreateSaleRequest;
 import gt.com.aguapura.application.dto.sales.SaleLocationResponse;
 import gt.com.aguapura.application.dto.sales.SaleResponse;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.RouteTrackingPort;
 import gt.com.aguapura.application.ports.SalesPort;
 import gt.com.aguapura.domain.exceptions.BusinessException;
@@ -12,6 +13,7 @@ import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import gt.com.aguapura.domain.payments.PaymentPolicy;
 import gt.com.aguapura.domain.sales.SaleLineCalculator;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +36,9 @@ public class SalesApplicationService {
     private final AuditApplicationService audit;
     private final RouteTrackingPort tracking;
     private final gt.com.aguapura.application.ports.ItineraryPort itinerary;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
 
     @Autowired
     public SalesApplicationService(SalesPort persistence, PricingApplicationService pricing,
@@ -188,6 +193,10 @@ public class SalesApplicationService {
                         obsLat, obsLon, obsAcc, distDev, mismatch);
             });
         }
+        if (!isDirectOffice && location != null && location.latitude() != null && location.longitude() != null && itinerary != null) {
+            itinerary.ensureCustomerFirstConfirmedLocation(request.customerId(), saleId,
+                    location.latitude(), location.longitude(), location.accuracyMeters(), actorId);
+        }
         items.stream().sorted((left, right) -> left.productId().compareTo(right.productId())).forEach(item ->
                 inventory.consume(context.inventoryLocationId(), item.productId(), item.quantityBaseUnits(),
                         "SALE_OUT", (isDirectOffice ? "Venta Mostrador " : "Venta ") + sale.documentNumber(),
@@ -199,6 +208,9 @@ public class SalesApplicationService {
                         "customerId", result.customerId().toString(), "total", result.total().toString(),
                         "currencyCode", result.currencyCode(), "status", result.status(),
                         "retroactive", effectiveCreatedAt != null));
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("SALE_CREATED", "dashboard", "sales", "inventory", "loads"));
+        }
         return result;
     }
 
@@ -255,6 +267,10 @@ public class SalesApplicationService {
                 Map.of("customerId", request.customerId(), "customerName", customer.customerName(),
                         "visitReason", request.visitReason(), "fullNote", fullNote));
 
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("VISIT_RECORDED", "dashboard"));
+        }
+
         return new gt.com.aguapura.application.dto.sales.NoPurchaseVisitResponse(
                 customer.customerName(),
                 request.visitReason(),
@@ -264,7 +280,15 @@ public class SalesApplicationService {
 
     @Transactional(readOnly = true)
     public List<SaleResponse> findSales(UUID actorId, boolean restrictedToSeller) {
-        return persistence.findSales(restrictedToSeller ? Optional.of(actorId) : Optional.empty())
+        return findSales(actorId, restrictedToSeller, Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    @Transactional(readOnly = true)
+    public List<SaleResponse> findSales(UUID actorId, boolean restrictedToSeller,
+                                        Optional<Instant> fromInclusive, Optional<Instant> toExclusive,
+                                        Optional<Integer> limit) {
+        return persistence.findSales(restrictedToSeller ? Optional.of(actorId) : Optional.empty(),
+                        fromInclusive, toExclusive, limit)
                 .stream().map(this::response).toList();
     }
 

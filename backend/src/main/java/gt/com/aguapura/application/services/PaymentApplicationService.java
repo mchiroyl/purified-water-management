@@ -2,10 +2,13 @@ package gt.com.aguapura.application.services;
 
 import gt.com.aguapura.application.dto.payments.TransferDecisionRequest;
 import gt.com.aguapura.application.dto.payments.TransferPaymentResponse;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.PaymentPort;
 import gt.com.aguapura.domain.exceptions.BusinessException;
 import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import gt.com.aguapura.domain.payments.PaymentPolicy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,6 +18,9 @@ import java.util.UUID;
 @Service
 public class PaymentApplicationService {
     private final PaymentPort persistence;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
 
     public PaymentApplicationService(PaymentPort persistence) {
         this.persistence = persistence;
@@ -32,7 +38,11 @@ public class PaymentApplicationService {
         String status = PaymentPolicy.transferDecision(current.status(), current.registeredBy(), actorId,
                 request.approve(), request.rejectionReason());
         String reason = request.approve() ? "" : request.rejectionReason().trim();
-        return response(persistence.decideTransfer(id, status, actorId, reason));
+        var result = response(persistence.decideTransfer(id, status, actorId, reason));
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard", "sales", "settlements"));
+        }
+        return result;
     }
 
     private TransferPaymentResponse response(PaymentPort.TransferView item) {

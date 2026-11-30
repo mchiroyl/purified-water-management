@@ -6,11 +6,13 @@ import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.security.MessageDigest;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -155,6 +157,14 @@ public class JdbcCustomerRouteAdapter implements CustomerRoutePort {
         var statement = jdbc.sql(customerSelect() + filter + " ORDER BY c.name, c.code");
         if (sellerId.isPresent()) statement = statement.param("sellerId", sellerId.get());
         return statement.query((rs, rowNum) -> customerRow(rs)).list();
+    }
+
+    @Override
+    public Optional<CustomerView> findCustomerById(UUID id) {
+        return jdbc.sql(customerSelect() + " AND c.id = :id")
+                .param("id", id)
+                .query((rs, rowNum) -> customerRow(rs))
+                .optional();
     }
 
     @Override
@@ -332,7 +342,8 @@ public class JdbcCustomerRouteAdapter implements CustomerRoutePort {
                        c.customer_type, c.status, c.credit_allowed, c.credit_limit, c.current_balance,
                        c.registration_state, c.created_at, r.id AS route_id, r.code AS route_code,
                        r.name AS route_name, s.id AS seller_id, s.display_name AS seller_name,
-                       loc.latitude AS confirmed_latitude, loc.longitude AS confirmed_longitude
+                       loc.latitude AS confirmed_latitude, loc.longitude AS confirmed_longitude,
+                       c.house_photo_file_id
                 FROM customer c
                 LEFT JOIN LATERAL (
                     SELECT route_id FROM customer_route cr
@@ -378,7 +389,114 @@ public class JdbcCustomerRouteAdapter implements CustomerRoutePort {
                 rs.getBoolean("credit_allowed"), rs.getBigDecimal("credit_limit"), rs.getBigDecimal("current_balance"),
                 rs.getObject("route_id", UUID.class), rs.getString("route_code"), rs.getString("route_name"),
                 rs.getObject("seller_id", UUID.class), rs.getString("seller_name"), rs.getString("registration_state"),
-                instant(rs, "created_at"), rs.getBigDecimal("confirmed_latitude"), rs.getBigDecimal("confirmed_longitude"));
+                instant(rs, "created_at"), rs.getBigDecimal("confirmed_latitude"), rs.getBigDecimal("confirmed_longitude"),
+                rs.getObject("house_photo_file_id", UUID.class));
+    }
+
+    @Override
+    public UUID saveHousePhoto(UUID customerId, String originalName, String mediaType, byte[] content, UUID actorId) {
+        UUID previousFileId = jdbc.sql("SELECT house_photo_file_id FROM customer WHERE id = :customerId")
+                .param("customerId", customerId)
+                .query(UUID.class)
+                .optional()
+                .orElse(null);
+
+        UUID fileId = UUID.randomUUID();
+        String extension = switch (mediaType != null ? mediaType : "") {
+            case "image/png" -> ".png";
+            case "image/jpeg" -> ".jpg";
+            case "image/webp" -> ".webp";
+            default -> ".jpg";
+        };
+        String storageKey = "customers/" + fileId + extension;
+        String sha256 = sha256(content);
+
+        jdbc.sql("""
+                INSERT INTO file_object(id, storage_key, original_name, media_type, size_bytes, sha256, created_by, content)
+                VALUES (:id, :storageKey, :originalName, :mediaType, :sizeBytes, :sha256, :createdBy, :content)
+                """)
+                .param("id", fileId)
+                .param("storageKey", storageKey)
+                .param("originalName", originalName != null ? originalName : "house_photo" + extension)
+                .param("mediaType", mediaType != null ? mediaType : "image/jpeg")
+                .param("sizeBytes", content.length)
+                .param("sha256", sha256)
+                .param("createdBy", actorId)
+                .param("content", content)
+                .update();
+
+        int updated = jdbc.sql("""
+                UPDATE customer
+                SET house_photo_file_id = :fileId,
+                    updated_at = now()
+                WHERE id = :customerId
+                """)
+                .param("fileId", fileId)
+                .param("customerId", customerId)
+                .update();
+
+        if (updated != 1) {
+            throw new BusinessException("CUSTOMER_NOT_FOUND", "Cliente no encontrado.", ErrorCategory.NOT_FOUND);
+        }
+
+        if (previousFileId != null) {
+            jdbc.sql("UPDATE file_object SET status = 'DELETED' WHERE id = :id")
+                    .param("id", previousFileId)
+                    .update();
+        }
+
+        return fileId;
+    }
+
+    @Override
+    public void deleteHousePhoto(UUID customerId, UUID actorId) {
+        UUID previousFileId = jdbc.sql("SELECT house_photo_file_id FROM customer WHERE id = :customerId")
+                .param("customerId", customerId)
+                .query(UUID.class)
+                .optional()
+                .orElse(null);
+
+        jdbc.sql("""
+                UPDATE customer
+                SET house_photo_file_id = NULL,
+                    updated_at = now()
+                WHERE id = :customerId
+                """)
+                .param("customerId", customerId)
+                .update();
+
+        if (previousFileId != null) {
+            jdbc.sql("UPDATE file_object SET status = 'DELETED' WHERE id = :id")
+                    .param("id", previousFileId)
+                    .update();
+        }
+    }
+
+    @Override
+    public Optional<HousePhotoFile> findHousePhoto(UUID customerId) {
+        return jdbc.sql("""
+                SELECT f.id, f.media_type, f.content, f.sha256
+                FROM customer c
+                JOIN file_object f ON f.id = c.house_photo_file_id
+                WHERE c.id = :customerId AND f.status = 'ACTIVE'
+                """)
+                .param("customerId", customerId)
+                .query((rs, rowNum) -> new HousePhotoFile(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("media_type"),
+                        rs.getBytes("content"),
+                        rs.getString("sha256")
+                ))
+                .optional();
+    }
+
+    private String sha256(byte[] bytes) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(bytes));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     private RouteView routeRow(ResultSet rs) throws SQLException {

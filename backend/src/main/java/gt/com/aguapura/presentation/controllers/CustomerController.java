@@ -9,15 +9,23 @@ import gt.com.aguapura.application.dto.customer.CreateOccasionalCustomerRequest;
 import gt.com.aguapura.application.dto.customer.ProvisionalReviewResponse;
 import gt.com.aguapura.application.dto.customer.RegistrationDecisionRequest;
 import gt.com.aguapura.application.services.CustomerRouteApplicationService;
+import gt.com.aguapura.application.services.CompanyConfigurationApplicationService;
 import gt.com.aguapura.application.services.ProvisionalCustomerApplicationService;
 import gt.com.aguapura.application.services.AuditApplicationService;
+import gt.com.aguapura.domain.exceptions.BusinessException;
+import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,13 +36,16 @@ public class CustomerController {
     private final CustomerRouteApplicationService service;
     private final ProvisionalCustomerApplicationService provisionalCustomers;
     private final AuditApplicationService audit;
+    private final CompanyConfigurationApplicationService companyService;
 
     public CustomerController(CustomerRouteApplicationService service,
                               ProvisionalCustomerApplicationService provisionalCustomers,
-                              AuditApplicationService audit) {
+                              AuditApplicationService audit,
+                              CompanyConfigurationApplicationService companyService) {
         this.service = service;
         this.provisionalCustomers = provisionalCustomers;
         this.audit = audit;
+        this.companyService = companyService;
     }
 
     @GetMapping
@@ -109,6 +120,60 @@ public class CustomerController {
     public RouteResponse assignRoute(@PathVariable UUID id, @Valid @RequestBody AssignCustomerRouteRequest request,
                                      @AuthenticationPrincipal Jwt jwt) {
         return service.assignCustomerRoute(id, request, actor(jwt));
+    }
+
+    @PostMapping(value = "/{id}/house-photo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR','VENDEDOR')")
+    public CustomerResponse uploadHousePhoto(@PathVariable UUID id,
+                                             @RequestPart("file") MultipartFile file,
+                                             @AuthenticationPrincipal Jwt jwt) throws IOException {
+        if (sellerOnly(jwt)) {
+            var companyConfig = companyService.get();
+            if (!companyConfig.allowSellerHousePhotoRegistration()) {
+                throw new BusinessException("PHOTO_REGISTRATION_DISABLED",
+                        "El registro temporal de fotos de fachada por parte de vendedores está deshabilitado.",
+                        ErrorCategory.FORBIDDEN);
+            }
+        }
+        var result = service.uploadHousePhoto(id, file.getOriginalFilename(), file.getContentType(),
+                file.getBytes(), actor(jwt));
+        audit.record(actor(jwt), device(jwt), "UPDATE_CUSTOMER_HOUSE_PHOTO", "CUSTOMER", id, Map.of(),
+                Map.of("housePhotoFileId", result.housePhotoFileId() != null ? result.housePhotoFileId().toString() : ""));
+        return result;
+    }
+
+    @GetMapping("/{id}/house-photo")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR','SUPERVISOR','VENDEDOR','BODEGA')")
+    public ResponseEntity<byte[]> getHousePhoto(
+            @PathVariable UUID id,
+            @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
+        var photo = service.getHousePhoto(id);
+        String etagValue = photo.sha256() != null && !photo.sha256().isBlank()
+                ? photo.sha256()
+                : photo.fileId().toString();
+        String quotedEtag = "\"" + etagValue + "\"";
+        var cacheControl = CacheControl.maxAge(java.time.Duration.ofDays(7)).cachePrivate();
+        if (ifNoneMatch != null && (ifNoneMatch.equals(quotedEtag) || ifNoneMatch.equals(etagValue))) {
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+                    .eTag(etagValue)
+                    .cacheControl(cacheControl)
+                    .build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(photo.mediaType()))
+                .cacheControl(cacheControl)
+                .eTag(etagValue)
+                .body(photo.content());
+    }
+
+    @DeleteMapping("/{id}/house-photo")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    public CustomerResponse deleteHousePhoto(@PathVariable UUID id,
+                                             @AuthenticationPrincipal Jwt jwt) {
+        var result = service.deleteHousePhoto(id, actor(jwt));
+        audit.record(actor(jwt), device(jwt), "DELETE_CUSTOMER_HOUSE_PHOTO", "CUSTOMER", id, Map.of(),
+                Map.of("deleted", true));
+        return result;
     }
 
     private UUID actor(Jwt jwt) { return UUID.fromString(jwt.getClaimAsString("userId")); }

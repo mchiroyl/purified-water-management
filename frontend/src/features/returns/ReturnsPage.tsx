@@ -4,6 +4,7 @@ import { PageHeader } from '../../app/PageHeader';
 import { apiRequest } from '../../services/apiClient';
 import type { Customer, Route } from '../routes/types';
 import { queueReturn } from './returnOffline';
+import { formatWholeUnits, toWholeInt } from '../../utils/formatUnits';
 
 type Presentation = { id: string; code: string; name: string; conversionFactor: number; active: boolean };
 type Product = { id: string; name: string; active: boolean; controlsInventory: boolean; presentations: Presentation[] };
@@ -88,8 +89,8 @@ export function ReturnsPage({ canReport, canReceive, deviceId }: {
         <label>Concepto<select value={form.returnType} onChange={event => setForm({ ...form, returnType: event.target.value as typeof form.returnType, customerId: '' })}><option value="UNSOLD_GOOD">Producto no vendido</option><option value="CUSTOMER_RETURN">Devolución de cliente</option></select></label>
         <label>Ruta<select required value={form.routeId} onChange={event => setForm({ ...form, routeId: event.target.value, customerId: '' })}><option value="">Seleccionar</option>{routes.data?.filter(route => route.status === 'ACTIVE').map(route => <option value={route.id} key={route.id}>{route.code} · {route.name}</option>)}</select></label>
         {form.returnType === 'CUSTOMER_RETURN' && <label>Cliente<select required value={form.customerId} onChange={event => setForm({ ...form, customerId: event.target.value })}><option value="">Seleccionar</option>{availableCustomers.map(customer => <option value={customer.id} key={customer.id}>{customer.code} · {customer.name}</option>)}</select></label>}
-        <label>Presentación<select required value={form.presentationId} onChange={event => setForm({ ...form, presentationId: event.target.value })}><option value="">Seleccionar</option>{presentations.map(item => <option value={item.id} key={item.id}>{item.productName} · {item.name} · {Number(item.conversionFactor)} unidades</option>)}</select></label>
-        <label>Cantidad de presentaciones<input required type="number" min="0.0001" step="0.0001" value={form.presentationQuantity} onChange={event => setForm({ ...form, presentationQuantity: Number(event.target.value) })} /></label>
+        <label>Presentación<select required value={form.presentationId} onChange={event => setForm({ ...form, presentationId: event.target.value })}><option value="">Seleccionar</option>{presentations.map(item => <option value={item.id} key={item.id}>{item.productName} · {item.name} · {formatWholeUnits(item.conversionFactor)} unidades</option>)}</select></label>
+        <label>Cantidad de presentaciones<input required type="number" min="1" step="1" inputMode="numeric" value={form.presentationQuantity} onChange={event => setForm({ ...form, presentationQuantity: toWholeInt(event.target.value) })} /></label>
         <label className="full-width">Motivo<textarea required value={form.reason} onChange={event => setForm({ ...form, reason: event.target.value })} /></label>
       </div>
       <button className="primary">Guardar offline</button>
@@ -103,11 +104,11 @@ export function ReturnsPage({ canReport, canReceive, deviceId }: {
       <div className="sales-grid">{records.data?.map(record => <article className="panel sale-card" key={record.id}>
         <div className="section-heading"><div><strong>{typeLabels[record.returnType]} · {record.routeCode}</strong><span>{record.sellerName}{record.customerName ? ` · ${record.customerName}` : ''}</span></div><span className="status-pill">{statusLabels[record.status] ?? record.status}</span></div>
         <p>{record.reason}</p>
-        {record.items.map(item => <div className="data-row" key={item.id}><span>{item.productName} · {item.presentationName}</span><strong>Reportadas {Number(item.reportedBaseUnits)} · recibidas {Number(item.receivedBaseUnits)}</strong></div>)}
-        <p className="status-note">Recibidas: {Number(record.receivedBaseUnits)} · Diferencia pendiente: {Number(record.pendingDifferenceBaseUnits)}</p>
+        {record.items.map(item => <div className="data-row" key={item.id}><span>{item.productName} · {item.presentationName}</span><strong>Reportadas {formatWholeUnits(item.reportedBaseUnits)} · recibidas {formatWholeUnits(item.receivedBaseUnits)}</strong></div>)}
+        <p className="status-note">Recibidas: {formatWholeUnits(record.receivedBaseUnits)} · Diferencia pendiente: {formatWholeUnits(record.pendingDifferenceBaseUnits)}</p>
         {canReceive && record.status === 'PENDING_RECEIPT' && <div className="review-box">
           <label>Bodega<select required aria-label={`Bodega para ${record.id}`} value={warehouses[record.id] ?? ''} onChange={event => setWarehouses(current => ({ ...current, [record.id]: event.target.value }))}><option value="">Seleccionar</option>{locations.data?.filter(item => item.active && item.locationType === 'WAREHOUSE').map(item => <option value={item.id} key={item.id}>{item.code} · {item.name}</option>)}</select></label>
-          {record.items.map(item => <label key={item.id}>Unidades recibidas de {item.productName}<input type="number" min="0" max={item.reportedBaseUnits} step="0.0001" value={received[item.id] ?? String(item.reportedBaseUnits)} onChange={event => setReceived(current => ({ ...current, [item.id]: event.target.value }))} /></label>)}
+          {record.items.map(item => <label key={item.id}>Unidades recibidas de {item.productName}<input type="number" min="0" max={Math.round(Number(item.reportedBaseUnits))} step="1" inputMode="numeric" value={received[item.id] ?? String(Math.round(Number(item.reportedBaseUnits)))} onChange={event => setReceived(current => ({ ...current, [item.id]: event.target.value === '' ? '' : String(toWholeInt(event.target.value)) }))} /></label>)}
           <label>Notas<input value={notes[record.id] ?? ''} onChange={event => setNotes(current => ({ ...current, [record.id]: event.target.value }))} /></label>
           <button className="primary" disabled={!warehouses[record.id] || receipt.isPending} onClick={() => receipt.mutate(record)}>Confirmar recepción física</button>
         </div>}

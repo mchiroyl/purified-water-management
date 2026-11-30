@@ -15,6 +15,10 @@ public interface SalesPort {
     Optional<PresentationView> findActivePresentation(UUID presentationId);
     SaleView createSale(NewSale sale);
     List<SaleView> findSales(Optional<UUID> sellerUserId);
+    default List<SaleView> findSales(Optional<UUID> sellerUserId, Optional<Instant> fromInclusive,
+                                     Optional<Instant> toExclusive, Optional<Integer> limit) {
+        return findSales(sellerUserId);
+    }
     Optional<SaleView> findSale(UUID id, Optional<UUID> sellerUserId);
 
     /**

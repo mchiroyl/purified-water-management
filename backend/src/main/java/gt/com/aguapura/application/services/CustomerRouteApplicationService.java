@@ -167,11 +167,58 @@ public class CustomerRouteApplicationService {
     }
 
     private CustomerResponse customer(CustomerRoutePort.CustomerView item) {
+        String photoUrl = item.housePhotoFileId() != null
+                ? "/api/customers/" + item.id() + "/house-photo?v=" + item.housePhotoFileId()
+                : null;
         return new CustomerResponse(item.id(), item.code(), item.name(), item.contactName(), item.phone(),
                 item.whatsapp(), item.addressReference(), item.customerType(), item.status(), item.creditAllowed(),
                 item.creditLimit(), item.currentBalance(), item.routeId(), item.routeCode(), item.routeName(),
                 item.sellerId(), item.sellerName(), item.registrationState(), item.createdAt(),
-                item.confirmedLatitude(), item.confirmedLongitude());
+                item.confirmedLatitude(), item.confirmedLongitude(), item.housePhotoFileId(), photoUrl);
+    }
+
+    private static final int MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+    @Transactional
+    public CustomerResponse uploadHousePhoto(UUID customerId, String originalName, String mediaType, byte[] content,
+                                             UUID actorId) {
+        if (content == null || content.length == 0 || content.length > MAX_PHOTO_BYTES) {
+            throw validation("INVALID_PHOTO_SIZE", "La fotografía de la fachada debe pesar entre 1 byte y 5 MB.");
+        }
+        String detected = detectImage(content);
+        if (detected == null) {
+            detected = mediaType != null && mediaType.startsWith("image/") ? mediaType : "image/jpeg";
+        }
+        String safeName = originalName == null ? "house_photo.jpg" : originalName.replaceAll("[^A-Za-z0-9._-]", "_");
+        persistence.saveHousePhoto(customerId, safeName, detected, content, actorId);
+        return findCustomerById(customerId, actorId);
+    }
+
+    @Transactional
+    public CustomerResponse deleteHousePhoto(UUID customerId, UUID actorId) {
+        persistence.deleteHousePhoto(customerId, actorId);
+        return findCustomerById(customerId, actorId);
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerRoutePort.HousePhotoFile getHousePhoto(UUID customerId) {
+        return persistence.findHousePhoto(customerId).orElseThrow(() -> new BusinessException("CUSTOMER_PHOTO_NOT_FOUND",
+                "El cliente no tiene una fotografía de fachada registrada.", ErrorCategory.NOT_FOUND));
+    }
+
+    public CustomerResponse findCustomerById(UUID customerId, UUID actorId) {
+        return persistence.findCustomerById(customerId)
+                .map(this::customer)
+                .orElseThrow(() -> new BusinessException("CUSTOMER_NOT_FOUND", "Cliente no encontrado.", ErrorCategory.NOT_FOUND));
+    }
+
+    private String detectImage(byte[] bytes) {
+        if (bytes == null || bytes.length < 4) return null;
+        if (bytes.length >= 8 && (bytes[0] & 0xFF) == 0x89 && (bytes[1] & 0xFF) == 0x50 && (bytes[2] & 0xFF) == 0x4e && (bytes[3] & 0xFF) == 0x47) return "image/png";
+        if ((bytes[0] & 0xFF) == 0xff && (bytes[1] & 0xFF) == 0xd8 && (bytes[2] & 0xFF) == 0xff) return "image/jpeg";
+        if (bytes.length >= 12 && new String(bytes, 0, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("RIFF")
+                && new String(bytes, 8, 4, java.nio.charset.StandardCharsets.US_ASCII).equals("WEBP")) return "image/webp";
+        return null;
     }
 
     private RouteResponse route(CustomerRoutePort.RouteView item) {

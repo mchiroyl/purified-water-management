@@ -4,10 +4,13 @@ import gt.com.aguapura.application.dto.inventory.CreateInventoryLocationRequest;
 import gt.com.aguapura.application.dto.inventory.InventoryAdjustmentRequest;
 import gt.com.aguapura.application.dto.inventory.InventoryLocationResponse;
 import gt.com.aguapura.application.dto.inventory.InventoryMovementResponse;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.InventoryPort;
 import gt.com.aguapura.domain.exceptions.BusinessException;
 import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import gt.com.aguapura.domain.inventory.InventoryStockPolicy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +26,9 @@ public class InventoryApplicationService {
     private static final Set<String> LOCATION_TYPES = Set.of("WAREHOUSE", "ROUTE");
 
     private final InventoryPort persistence;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
 
     public InventoryApplicationService(InventoryPort persistence) {
         this.persistence = persistence;
@@ -48,8 +54,10 @@ public class InventoryApplicationService {
         } else if (request.routeId() != null) {
             throw validation("WAREHOUSE_ROUTE_NOT_ALLOWED", "Una bodega no puede vincularse a una ruta.");
         }
-        return location(persistence.createLocation(new InventoryPort.NewLocation(
+        var created = location(persistence.createLocation(new InventoryPort.NewLocation(
                 code, request.name().trim(), type, request.routeId())));
+        publishInventoryEvent();
+        return created;
     }
 
     @Transactional(readOnly = true)
@@ -70,7 +78,9 @@ public class InventoryApplicationService {
         var movement = new InventoryPort.NewMovement(UUID.randomUUID(), request.locationId(), request.productId(),
                 type, request.quantityDelta(), current.quantityBaseUnits(), balanceAfter, request.reason().trim(),
                 "MANUAL_ADJUSTMENT", null, actorId, deviceId);
-        return movement(persistence.storeMovement(movement, current.version()));
+        var result = movement(persistence.storeMovement(movement, current.version()));
+        publishInventoryEvent();
+        return result;
     }
 
     @Transactional
@@ -104,6 +114,13 @@ public class InventoryApplicationService {
         persistence.storeMovement(new InventoryPort.NewMovement(UUID.randomUUID(), targetLocationId, productId,
                 incomingType, quantity, target.quantityBaseUnits(), targetAfter, reason, referenceType,
                 referenceId, actorId, deviceId), target.version());
+        publishInventoryEvent();
+    }
+
+    private void publishInventoryEvent() {
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("INVENTORY_UPDATED", "dashboard", "inventory"));
+        }
     }
 
     @Transactional

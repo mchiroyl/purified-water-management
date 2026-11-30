@@ -513,4 +513,74 @@ describe('SalesPage', () => {
       expect(body.location.longitude).toBe(-90.5069);
     });
   });
+
+  it('utiliza la primera coordenada canónica del cliente sin consultar GPS cuando ya tiene coordenadas', async () => {
+    const watchPositionSpy = vi.fn();
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        watchPosition: watchPositionSpy,
+        clearWatch: vi.fn(),
+      },
+    });
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
+      const path = input.toString();
+      const value = path.endsWith('/routes') ? [{ id: 'route-1', code: 'R-01', name: 'Ruta norte', status: 'ACTIVE' }]
+        : path.endsWith('/customers') ? [{
+          id: 'customer-with-coords',
+          code: 'C-99',
+          name: 'Cliente Con Coordenadas',
+          status: 'ACTIVE',
+          routeId: 'route-1',
+          customerType: 'OCCASIONAL',
+          creditAllowed: false,
+          creditLimit: 0,
+          currentBalance: 0,
+          confirmedLatitude: 14.7777,
+          confirmedLongitude: -90.8888,
+        }]
+        : path.endsWith('/products') ? [{
+          id: 'product-1',
+          code: 'AGUA',
+          name: 'Agua pura',
+          active: true,
+          controlsInventory: true,
+          presentations: [{ id: 'presentation-1', code: 'BOT-600', name: 'Botella 600 ml', active: true }],
+        }]
+        : [];
+      return Promise.resolve(new Response(JSON.stringify(value), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <SalesPage canSell={true} canViewLocation={false} />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    await screen.findByRole('option', { name: /r-01.*ruta norte/i });
+    fireEvent.change(screen.getByLabelText('Ruta'), { target: { value: 'route-1' } });
+    await waitFor(() => expect(screen.getByLabelText('Cliente')).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText('Cliente'), { target: { value: 'customer-with-coords' } });
+    fireEvent.change(screen.getByLabelText('Presentación'), { target: { value: 'presentation-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar venta' }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([input, init]) =>
+        input.toString().endsWith('/sales') && (init as RequestInit | undefined)?.method === 'POST'
+      );
+      expect(call).toBeDefined();
+      const body = JSON.parse((call?.[1] as RequestInit).body as string);
+      expect(body.location).toMatchObject({
+        latitude: 14.7777,
+        longitude: -90.8888,
+        accuracyMeters: 15,
+      });
+      // El GPS del navegador NO se debe consultar porque se usó la coordenada canónica grabada
+      expect(watchPositionSpy).not.toHaveBeenCalled();
+    });
+  });
 });

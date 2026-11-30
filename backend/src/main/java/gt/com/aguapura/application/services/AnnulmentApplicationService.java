@@ -3,10 +3,13 @@ package gt.com.aguapura.application.services;
 import gt.com.aguapura.application.dto.annulment.AnnulmentResponse;
 import gt.com.aguapura.application.dto.annulment.CreateAnnulmentRequest;
 import gt.com.aguapura.application.dto.annulment.DecideAnnulmentRequest;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.AnnulmentPort;
 import gt.com.aguapura.domain.annulment.AnnulmentDecisionPolicy;
 import gt.com.aguapura.domain.exceptions.BusinessException;
 import gt.com.aguapura.domain.exceptions.ErrorCategory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +22,9 @@ import java.util.UUID;
 public class AnnulmentApplicationService {
     private final AnnulmentPort persistence;
     private final InventoryApplicationService inventory;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
 
     public AnnulmentApplicationService(AnnulmentPort persistence, InventoryApplicationService inventory) {
         this.persistence=persistence; this.inventory=inventory;
@@ -34,8 +40,12 @@ public class AnnulmentApplicationService {
         var sale=persistence.findSale(request.saleId());
         if (!sale.routeOpen()) throw conflict("ANNULMENT_ROUTE_CLOSED",
                 "No se puede anular después de cerrar la ruta.");
-        return response(persistence.create(new AnnulmentPort.NewAnnulment(UUID.randomUUID(),sale,actorId,deviceId,
+        var created = response(persistence.create(new AnnulmentPort.NewAnnulment(UUID.randomUUID(),sale,actorId,deviceId,
                 request.reason().trim())));
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard", "sales"));
+        }
+        return created;
     }
 
     @Transactional
@@ -53,7 +63,11 @@ public class AnnulmentApplicationService {
             for (var row:totals.values()) inventory.receive(sale.routeLocationId(),row.productId(),
                     row.quantityBaseUnits(),"VOID_IN","Anulación autorizada de venta","SALE_ANNULMENT",id,actorId,deviceId);
         }
-        return response("APPROVED".equals(status) ? persistence.findForDecision(id) : decided);
+        var result = response("APPROVED".equals(status) ? persistence.findForDecision(id) : decided);
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard", "sales", "inventory"));
+        }
+        return result;
     }
 
     @Transactional(readOnly=true)

@@ -29,6 +29,7 @@ export type CompanyConfigurationSnapshot = {
   receiptPrefix: string;
   serverVersion: number;
   cachedAt: string;
+  allowSellerHousePhotoRegistration?: boolean;
 };
 export type RoutePackageSnapshot = {
   routeRunId: string;
@@ -57,6 +58,7 @@ export type CustomerSnapshot = {
   whatsapp?: string | null;
   confirmedLatitude?: string | number | null;
   confirmedLongitude?: string | number | null;
+  housePhotoUrl?: string | null;
 };
 export type ProductSnapshot = {
   id: string;

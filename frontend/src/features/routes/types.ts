@@ -4,6 +4,7 @@ export type Customer = {
   creditLimit: number; currentBalance: number; routeId?: string; routeCode?: string; routeName?: string;
   sellerId?: string; sellerName?: string; registrationState: string; createdAt: string;
   confirmedLatitude?: number | null; confirmedLongitude?: number | null;
+  housePhotoFileId?: string | null; housePhotoUrl?: string | null;
 };
 export type Route = {
   id: string; code: string; name: string; description: string; status: string; sellerId?: string;

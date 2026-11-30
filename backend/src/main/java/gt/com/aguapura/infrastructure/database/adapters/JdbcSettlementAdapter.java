@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -311,9 +312,26 @@ public class JdbcSettlementAdapter implements SettlementPort {
 
     @Override
     public List<SettlementView> findAll(Optional<UUID> sellerUserId) {
-        String filter = sellerUserId.isPresent() ? " AND EXISTS(SELECT 1 FROM route_assignment ra JOIN seller own ON own.id=ra.seller_id WHERE ra.route_id=s.route_id AND own.user_id=:userId AND ra.valid_from<=rl.planned_date AND (ra.valid_to IS NULL OR ra.valid_to>=rl.planned_date))" : "";
-        var query = jdbc.sql(settlementSelect() + filter + " ORDER BY rl.load_number DESC, s.calculated_at DESC");
+        return findAll(sellerUserId, Optional.empty(), Optional.empty());
+    }
+
+    @Override
+    public List<SettlementView> findAll(Optional<UUID> sellerUserId, Optional<LocalDate> from, Optional<LocalDate> to) {
+        StringBuilder sql = new StringBuilder(settlementSelect());
+        if (sellerUserId.isPresent()) {
+            sql.append(" AND EXISTS(SELECT 1 FROM route_assignment ra JOIN seller own ON own.id=ra.seller_id WHERE ra.route_id=s.route_id AND own.user_id=:userId AND ra.valid_from<=rl.planned_date AND (ra.valid_to IS NULL OR ra.valid_to>=rl.planned_date))");
+        }
+        if (from.isPresent()) {
+            sql.append(" AND rl.planned_date >= :from");
+        }
+        if (to.isPresent()) {
+            sql.append(" AND rl.planned_date <= :to");
+        }
+        sql.append(" ORDER BY rl.load_number DESC, s.calculated_at DESC");
+        var query = jdbc.sql(sql.toString());
         if (sellerUserId.isPresent()) query = query.param("userId", sellerUserId.get());
+        if (from.isPresent()) query = query.param("from", from.get());
+        if (to.isPresent()) query = query.param("to", to.get());
         List<SettlementView> settlements = query.query((rs, row) -> settlementRow(rs)).list();
         if (settlements.isEmpty()) {
             return List.of();
@@ -326,20 +344,17 @@ public class JdbcSettlementAdapter implements SettlementPort {
         Map<UUID, List<CashDeliveryView>> cashByLoad = fetchCashDeliveriesBatch(loadIds);
         Map<UUID, List<SalePriceBreakdown>> breakdownByLoad = fetchSalePriceBreakdownBatch(loadIds);
 
-        return settlements.stream().map(s -> {
-            var synced = syncActiveBlockers(s);
-            return new SettlementView(
-                synced.id(), synced.routeLoadId(), synced.loadNumber(), synced.routeId(), synced.routeCode(),
-                synced.routeName(), synced.sellerName(), synced.loadStatus(), synced.status(), synced.salesTotal(),
-                synced.salesCash(), synced.creditCollectionsCash(),
-                synced.expectedCash(), synced.deliveredCash(), synced.verifiedTransfers(), synced.appliedCredit(),
-                synced.monetaryDifference(), synced.physicalDifferenceTotal(), synced.blockingReasons(), synced.calculatedAt(),
-                synced.closedBy(), synced.closedByUsername(), synced.closedAt(), synced.closeNotes(),
-                itemsBySettlement.getOrDefault(synced.id(), List.of()),
-                cashByLoad.getOrDefault(synced.routeLoadId(), List.of()),
-                breakdownByLoad.getOrDefault(synced.routeLoadId(), List.of())
-            );
-        }).toList();
+        return settlements.stream().map(s -> new SettlementView(
+                s.id(), s.routeLoadId(), s.loadNumber(), s.routeId(), s.routeCode(),
+                s.routeName(), s.sellerName(), s.loadStatus(), s.status(), s.salesTotal(),
+                s.salesCash(), s.creditCollectionsCash(),
+                s.expectedCash(), s.deliveredCash(), s.verifiedTransfers(), s.appliedCredit(),
+                s.monetaryDifference(), s.physicalDifferenceTotal(), s.blockingReasons(), s.calculatedAt(),
+                s.closedBy(), s.closedByUsername(), s.closedAt(), s.closeNotes(),
+                itemsBySettlement.getOrDefault(s.id(), List.of()),
+                cashByLoad.getOrDefault(s.routeLoadId(), List.of()),
+                breakdownByLoad.getOrDefault(s.routeLoadId(), List.of())
+        )).toList();
     }
 
     private Map<UUID, List<ItemView>> fetchSettlementItemsBatch(List<UUID> settlementIds) {

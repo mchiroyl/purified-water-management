@@ -38,10 +38,122 @@ const syncEngine = new SyncEngine({
     return (await connectionManager.beforeSync()).state;
   },
   transport: {
-    send: (operations: SyncRequestOperation[]) => apiRequest<SyncBatchResult[]>('/sync/batch', {
-      method: 'POST',
-      body: JSON.stringify({ operations }),
-    }),
+    send: async (operations: SyncRequestOperation[]) => {
+      const standardOps: SyncRequestOperation[] = [];
+      const photoOps: SyncRequestOperation[] = [];
+
+      for (const op of operations) {
+        if (op.entityType === 'CUSTOMER_HOUSE_PHOTO') {
+          photoOps.push(op);
+        } else {
+          standardOps.push(op);
+        }
+      }
+
+      // 1. Sincronizar primero operaciones estándar (incluyendo clientes provisionales)
+      // para obtener el serverEntityId real antes de subir fotos dependientes.
+      let standardResults: SyncBatchResult[] = [];
+      if (standardOps.length > 0) {
+        standardResults = await apiRequest<SyncBatchResult[]>('/sync/batch', {
+          method: 'POST',
+          body: JSON.stringify({ operations: standardOps }),
+        });
+      }
+
+      const resolvedIdsByOp = new Map<string, string>();
+      for (const result of standardResults) {
+        if (result.serverEntityId) {
+          resolvedIdsByOp.set(result.clientOperationId, result.serverEntityId);
+        }
+      }
+
+      // 2. Subir fotografías de fachada resolviendo clientes provisionales si aplica.
+      const photoResults: SyncBatchResult[] = [];
+      for (const op of photoOps) {
+        try {
+          const db = await getMobileDatabase();
+          const payload = (op.payload || {}) as {
+            customerId?: string;
+            cacheKey?: string;
+          };
+
+          let targetCustomerId = payload.customerId;
+          for (const depId of op.dependencies ?? []) {
+            const mapped = resolvedIdsByOp.get(depId);
+            if (mapped) {
+              targetCustomerId = mapped;
+              break;
+            }
+          }
+
+          if (targetCustomerId) {
+            const provisional = await db.get('provisionalCustomers', targetCustomerId);
+            if (provisional) {
+              if (provisional.serverCustomerId) {
+                targetCustomerId = provisional.serverCustomerId;
+              } else {
+                const stillMapping = op.dependencies?.some(depId => resolvedIdsByOp.has(depId));
+                if (!stillMapping) {
+                  photoResults.push({
+                    clientOperationId: op.clientOperationId,
+                    status: 'RETRY',
+                    errorCode: 'WAITING_PROVISIONAL_CUSTOMER',
+                    message: 'Esperando sincronización del cliente provisional.',
+                  });
+                  continue;
+                }
+              }
+            }
+          }
+
+          const fileRecord = payload.cacheKey ? await db.get('fileCache', payload.cacheKey) : null;
+          if (fileRecord && fileRecord.content && targetCustomerId) {
+            const formData = new FormData();
+            const blob = fileRecord.content instanceof Blob
+              ? fileRecord.content
+              : new Blob([fileRecord.content], { type: fileRecord.mediaType || 'image/webp' });
+            formData.append('file', blob, 'house_photo.webp');
+
+            const uploaded = await apiRequest<{ housePhotoFileId?: string | null }>(`/customers/${targetCustomerId}/house-photo`, {
+              method: 'POST',
+              body: formData,
+            });
+
+            await db.put('fileCache', {
+              cacheKey: `photo-house-${targetCustomerId}-synced`,
+              content: blob,
+              mediaType: fileRecord.mediaType || 'image/webp',
+              sizeBytes: blob.size,
+              sha256: uploaded?.housePhotoFileId || 'cached',
+              purpose: 'HOUSE_PHOTO',
+              createdAt: new Date().toISOString(),
+            });
+
+            photoResults.push({
+              clientOperationId: op.clientOperationId,
+              status: 'ACCEPTED',
+              serverEntityId: targetCustomerId,
+            });
+          } else {
+            photoResults.push({
+              clientOperationId: op.clientOperationId,
+              status: 'REJECTED',
+              errorCode: 'FILE_NOT_FOUND',
+              message: 'El archivo de la fotografía no se encontró en el almacenamiento local.',
+            });
+          }
+        } catch (err: unknown) {
+          photoResults.push({
+            clientOperationId: op.clientOperationId,
+            status: 'RETRY',
+            errorCode: 'UPLOAD_FAILED',
+            message: err instanceof Error ? err.message : 'Error al sincronizar fotografía de fachada.',
+          });
+        }
+      }
+
+      return [...standardResults, ...photoResults];
+    },
   },
 });
 

@@ -17,6 +17,10 @@ public interface RouteLoadPort {
     boolean sellerAssignedToRoute(UUID userId, UUID routeId);
     LoadView createLoad(NewLoad load);
     List<LoadView> findLoads(Optional<UUID> sellerUserId);
+    default List<LoadView> findLoads(Optional<UUID> sellerUserId, Optional<LocalDate> from,
+                                     Optional<LocalDate> to, boolean activeOnly) {
+        return findLoads(sellerUserId);
+    }
     LoadView findLoad(UUID id);
     LoadView confirmWarehouse(UUID id, UUID actorId, UUID deviceId);
     LoadView confirmReceipt(UUID id, UUID actorId, UUID deviceId);

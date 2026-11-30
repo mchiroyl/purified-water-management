@@ -4,12 +4,15 @@ import gt.com.aguapura.application.dto.loading.CreateRouteLoadCorrectionRequest;
 import gt.com.aguapura.application.dto.loading.CreateRouteLoadRequest;
 import gt.com.aguapura.application.dto.loading.ConfirmRouteLoadReceiptRequest;
 import gt.com.aguapura.application.dto.loading.RouteLoadResponse;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.RouteLoadPort;
 import gt.com.aguapura.application.ports.CompanyConfigurationPersistencePort;
 import gt.com.aguapura.application.ports.RouteTrackingPort;
 import gt.com.aguapura.domain.exceptions.BusinessException;
 import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import gt.com.aguapura.domain.loading.RouteLoadWorkflow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,10 +32,13 @@ public class RouteLoadApplicationService {
     private final RouteTrackingPort tracking;
     private final ItineraryApplicationService itineraryService;
 
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
+
     @org.springframework.beans.factory.annotation.Autowired
     public RouteLoadApplicationService(RouteLoadPort persistence, InventoryApplicationService inventory,
-                                       CompanyConfigurationPersistencePort companyConfiguration, RouteTrackingPort tracking,
-                                       @org.springframework.beans.factory.annotation.Autowired(required = false) ItineraryApplicationService itineraryService) {
+            CompanyConfigurationPersistencePort companyConfiguration, RouteTrackingPort tracking,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) ItineraryApplicationService itineraryService) {
         this.persistence = persistence;
         this.inventory = inventory;
         this.companyConfiguration = companyConfiguration;
@@ -41,14 +47,15 @@ public class RouteLoadApplicationService {
     }
 
     public RouteLoadApplicationService(RouteLoadPort persistence, InventoryApplicationService inventory,
-                                       CompanyConfigurationPersistencePort companyConfiguration, RouteTrackingPort tracking) {
+            CompanyConfigurationPersistencePort companyConfiguration, RouteTrackingPort tracking) {
         this(persistence, inventory, companyConfiguration, tracking, null);
     }
 
     @Transactional
     public RouteLoadResponse create(CreateRouteLoadRequest request, UUID actorId) {
         String loadType = safe(request.loadType()).toUpperCase(java.util.Locale.ROOT);
-        if (loadType.isBlank()) loadType = "INITIAL";
+        if (loadType.isBlank())
+            loadType = "INITIAL";
         if (!List.of("INITIAL", "REPLENISHMENT").contains(loadType)) {
             throw validation("LOAD_TYPE_INVALID", "El tipo de carga no es válido.");
         }
@@ -61,17 +68,20 @@ public class RouteLoadApplicationService {
             throw validation("LOAD_ROUTE_NOT_FOUND", "No se encontró la ruta activa.");
         }
         if ("REPLENISHMENT".equals(loadType)) {
-            UUID currentInitialLoad = persistence.lockCurrentStartedInitialLoad(request.routeId()).orElseThrow(() ->
-                    conflict("REPLENISHMENT_ROUTE_NOT_STARTED", "La recarga requiere una ruta con recorrido iniciado."));
+            UUID currentInitialLoad = persistence.lockCurrentStartedInitialLoad(request.routeId())
+                    .orElseThrow(() -> conflict("REPLENISHMENT_ROUTE_NOT_STARTED",
+                            "La recarga requiere una ruta con recorrido iniciado."));
             if (persistence.routeLoadHasClosedSettlement(currentInitialLoad)) {
-                throw conflict("REPLENISHMENT_AFTER_SETTLEMENT", "No se puede recargar una ruta cuya liquidación ya fue cerrada.");
+                throw conflict("REPLENISHMENT_AFTER_SETTLEMENT",
+                        "No se puede recargar una ruta cuya liquidación ya fue cerrada.");
             }
         }
         if (!persistence.activeWarehouseLocationExists(request.sourceLocationId())) {
             throw validation("LOAD_WAREHOUSE_NOT_FOUND", "El origen debe ser una bodega de inventario activa.");
         }
-        UUID targetLocation = persistence.findActiveRouteLocation(request.routeId()).orElseThrow(() ->
-                validation("LOAD_ROUTE_LOCATION_NOT_FOUND", "La ruta requiere una ubicación de inventario activa."));
+        UUID targetLocation = persistence.findActiveRouteLocation(request.routeId())
+                .orElseThrow(() -> validation("LOAD_ROUTE_LOCATION_NOT_FOUND",
+                        "La ruta requiere una ubicación de inventario activa."));
         var products = new HashSet<UUID>();
         var items = request.items().stream().map(item -> {
             if (!products.add(item.productId())) {
@@ -82,9 +92,11 @@ public class RouteLoadApplicationService {
             }
             return new RouteLoadPort.NewItem(item.productId(), item.quantityBaseUnits());
         }).toList();
-        return response(persistence.createLoad(new RouteLoadPort.NewLoad(request.routeId(),
+        var created = response(persistence.createLoad(new RouteLoadPort.NewLoad(request.routeId(),
                 request.sourceLocationId(), targetLocation, request.plannedDate(), loadType,
                 safe(request.notes()), actorId, items)));
+        publishLoadEvent();
+        return created;
     }
 
     @Transactional
@@ -96,7 +108,15 @@ public class RouteLoadApplicationService {
 
     @Transactional(readOnly = true)
     public List<RouteLoadResponse> findLoads(UUID userId, boolean restrictedToSeller) {
-        return persistence.findLoads(restrictedToSeller ? Optional.of(userId) : Optional.empty())
+        return findLoads(userId, restrictedToSeller, Optional.empty(), Optional.empty(), false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<RouteLoadResponse> findLoads(UUID userId, boolean restrictedToSeller,
+            Optional<LocalDate> from, Optional<LocalDate> to,
+            boolean activeOnly) {
+        return persistence.findLoads(restrictedToSeller ? Optional.of(userId) : Optional.empty(),
+                from, to, activeOnly)
                 .stream().map(this::response).toList();
     }
 
@@ -104,20 +124,22 @@ public class RouteLoadApplicationService {
     public RouteLoadResponse confirmWarehouse(UUID id, UUID actorId, UUID deviceId) {
         var load = persistence.findLoad(id);
         RouteLoadWorkflow.confirmWarehouse(load.status());
-        return response(persistence.confirmWarehouse(id, actorId, deviceId));
+        var result = response(persistence.confirmWarehouse(id, actorId, deviceId));
+        publishLoadEvent();
+        return result;
     }
 
     @Transactional
     public RouteLoadResponse confirmReceipt(UUID id, ConfirmRouteLoadReceiptRequest request,
-                                            UUID actorId, UUID deviceId, boolean restrictedToSeller) {
+            UUID actorId, UUID deviceId, boolean restrictedToSeller) {
         var load = persistence.findLoad(id);
         if (restrictedToSeller && !persistence.sellerAssignedToRoute(actorId, load.routeId())) {
             throw forbidden("LOAD_ROUTE_FORBIDDEN", "La carga no pertenece a una ruta asignada al vendedor.");
         }
         UUID warehouseActor = load.warehouseConfirmedBy() != null ? load.warehouseConfirmedBy() : load.createdBy();
         RouteLoadWorkflow.confirmReceipt(load.status(), warehouseActor, actorId);
-        load.items().stream().sorted((left, right) -> left.productId().compareTo(right.productId())).forEach(item ->
-                inventory.transfer(load.sourceLocationId(), load.targetLocationId(), item.productId(),
+        load.items().stream().sorted((left, right) -> left.productId().compareTo(right.productId()))
+                .forEach(item -> inventory.transfer(load.sourceLocationId(), load.targetLocationId(), item.productId(),
                         item.quantityBaseUnits(), "LOAD_OUT", "LOAD_IN", "Recepción de " + number(load.loadNumber()),
                         "ROUTE_LOAD", load.id(), actorId, deviceId));
         var received = persistence.confirmReceipt(id, actorId, deviceId);
@@ -130,6 +152,7 @@ public class RouteLoadApplicationService {
                     location.longitude(), location.accuracyMeters(), location.capturedAt()), actorId, deviceId);
             autoPublishItinerary(load.id(), load.routeId(), actorId, deviceId);
         }
+        publishLoadEvent();
         return response(received);
     }
 
@@ -140,7 +163,8 @@ public class RouteLoadApplicationService {
             throw forbidden("LOAD_ROUTE_FORBIDDEN", "La carga no pertenece a una ruta asignada al vendedor.");
         }
         if ("REPLENISHMENT".equals(load.loadType())) {
-            throw conflict("REPLENISHMENT_CANNOT_START", "Una recarga se recibe dentro del recorrido y no inicia otro recorrido.");
+            throw conflict("REPLENISHMENT_CANNOT_START",
+                    "Una recarga se recibe dentro del recorrido y no inicia otro recorrido.");
         }
         if ("STARTED".equals(load.status())) {
             return response(load);
@@ -148,6 +172,7 @@ public class RouteLoadApplicationService {
         RouteLoadWorkflow.start(load.status());
         var started = response(persistence.start(id, actorId, deviceId));
         autoPublishItinerary(load.id(), load.routeId(), actorId, deviceId);
+        publishLoadEvent();
         return started;
     }
 
@@ -162,12 +187,15 @@ public class RouteLoadApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public gt.com.aguapura.application.dto.route.RouteMapResponse getRouteMap(UUID id, boolean sellerOnly, UUID actorId) {
+    public gt.com.aguapura.application.dto.route.RouteMapResponse getRouteMap(UUID id, boolean sellerOnly,
+            UUID actorId) {
         var load = persistence.findLoad(id);
         if (!List.of("STARTED", "SETTLED").contains(load.status())) {
-            throw conflict("ROUTE_MAP_NOT_AVAILABLE", "El mapa solo está disponible para recorridos iniciados o liquidados.");
+            throw conflict("ROUTE_MAP_NOT_AVAILABLE",
+                    "El mapa solo está disponible para recorridos iniciados o liquidados.");
         }
-        // If the user is a seller (sellerOnly), they can only view maps of routes assigned to them.
+        // If the user is a seller (sellerOnly), they can only view maps of routes
+        // assigned to them.
         if (sellerOnly && !persistence.sellerAssignedToRoute(actorId, load.routeId())) {
             throw forbidden("ROUTE_MAP_FORBIDDEN", "Solo puede ver el mapa de sus propios recorridos.");
         }
@@ -191,8 +219,7 @@ public class RouteLoadApplicationService {
         }
         var pointResponses = points.stream().map(p -> new gt.com.aguapura.application.dto.route.RouteMapResponse.Point(
                 p.pointType(), p.latitude(), p.longitude(), p.accuracyMeters(),
-                p.capturedAt(), p.documentNumber(), p.saleTotal(), p.customerName(), p.visitNote()
-        )).toList();
+                p.capturedAt(), p.documentNumber(), p.saleTotal(), p.customerName(), p.visitNote())).toList();
         String sellerName = load.sellerReceivedByUsername() != null ? load.sellerReceivedByUsername()
                 : load.startedByUsername();
         return new gt.com.aguapura.application.dto.route.RouteMapResponse(
@@ -202,7 +229,7 @@ public class RouteLoadApplicationService {
 
     @Transactional
     public RouteLoadResponse correct(UUID id, CreateRouteLoadCorrectionRequest request,
-                                     UUID actorId, UUID deviceId) {
+            UUID actorId, UUID deviceId) {
         var load = persistence.findLoad(id);
         if (!List.of("RECEIVED", "STARTED").contains(load.status())) {
             throw conflict("LOAD_CORRECTION_STATUS", "Solo una carga recibida o iniciada admite corrección.");
@@ -222,8 +249,16 @@ public class RouteLoadApplicationService {
                 additional ? "LOAD_OUT" : "TRANSFER_OUT", additional ? "LOAD_IN" : "TRANSFER_IN",
                 "Corrección de " + number(load.loadNumber()) + ": " + request.reason().trim(),
                 "ROUTE_LOAD_CORRECTION", correctionId, actorId, deviceId);
-        return response(persistence.addCorrection(new RouteLoadPort.NewCorrection(correctionId, id,
+        var corrected = response(persistence.addCorrection(new RouteLoadPort.NewCorrection(correctionId, id,
                 request.productId(), request.quantityDelta(), request.reason().trim(), actorId, deviceId)));
+        publishLoadEvent();
+        return corrected;
+    }
+
+    private void publishLoadEvent() {
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("LOAD_UPDATED", "dashboard", "loads", "inventory"));
+        }
     }
 
     private RouteLoadResponse response(RouteLoadPort.LoadView item) {

@@ -271,7 +271,35 @@ En **Reportes** seleccione ventas, mermas o liquidaciones, aplique fechas/filtro
 - **Cartera por ruta:**
   - Permite evaluar rápidamente el total adeudado y los clientes deudores en cada ruta.
 
-- No comparta contraseñas ni cuentas.
+### 13.3 Registro fotográfico de fachadas y primera coordenada canónica (`/customers` y `/itinerary`)
+- **Objetivo:** Facilitar la orientación visual de los repartidores y nuevos vendedores en ruta mediante la fotografía real de la fachada de la casa o negocio de cada cliente sobre OpenStreetMap, sin pagar costosas suscripciones de APIs comerciales (como Google Maps / Street View).
+- **Habilitación temporal por el Administrador:**
+  1. Ingrese con usuario `ADMINISTRADOR` al menú lateral → **Configuración de Empresa** (`/company-configuration`).
+  2. En la sección **Permisos Operativos de Vendedores**, localice el interruptor:
+     `Habilitar a los vendedores el registro temporal de fotos de casas de clientes`.
+  3. Active el interruptor (cambia a color verde con la etiqueta *"Habilitado para vendedores"*).
+  4. Mientras este interruptor esté activo, los vendedores tendrán acceso exclusivo a tomar o subir la foto de fachada de cada cliente.
+  5. **Importante:** Por seguridad y segregación de funciones, este permiso **únicamente permite añadir o actualizar la fotografía de la casa y registrar la coordenada GPS**, manteniendo completamente bloqueada la modificación de nombres, teléfonos, direcciones, límites de crédito o saldos de los clientes.
+  6. Una vez que los vendedores hayan fotografiado las viviendas de todos los clientes de sus rutas, el Administrador vuelve a ingresar y **apaga el interruptor** para revocar el permiso.
+- **Captura de la fotografía en ruta (por el Vendedor):**
+  1. En el **Itinerario de Ruta** (`/itinerary`) o en la lista de **Clientes** (`/customers`), ubique al cliente.
+  2. Si el cliente ya tiene foto registrada, verá una miniatura redondeada de la fachada; pulse sobre ella o sobre el botón **📸 Fachada**.
+  3. En la ventana emergente:
+     - Si está en un teléfono móvil o tablet, pulse **Tomar foto con la cámara** (abrirá directamente la cámara trasera del dispositivo).
+     - Al disparar la foto, el sistema comprime automáticamente la imagen en formato de última generación **WebP a aproximadamente 80 KB** (evitando sobrecargar la memoria del teléfono y la base de datos).
+     - Si el cliente no tenía coordenadas registradas, el sistema obtiene automáticamente la coordenada GPS actual y la vincula como la **primera coordenada canónica**.
+     - Pulse **Guardar Fachada**.
+  4. Al pulsar sobre la foto guardada, se abre un visor de pantalla completa con zoom para identificar detalles (color de portón, rótulo comercial, número de casa).
+- **Funcionamiento con y sin señal de internet (Modo Offline):**
+  - Si el vendedor se encuentra en un área rural o sin cobertura celular, la fotografía WebP se almacena de forma segura en la memoria interna de la aplicación (IndexedDB / `fileCache`) y queda encolada en el Outbox.
+  - El sistema muestra una alerta informativa: *"Fotografía guardada en tu teléfono. Se sincronizará automáticamente al volver la señal"*.
+  - En cuanto el dispositivo recupere señal de datos o Wi-Fi, o al pulsar **Sincronizar ahora**, la foto se subirá al servidor automáticamente.
+- **Primera coordenada canónica (Bloqueo automático):**
+  - Al realizar una venta a un cliente que ya tiene coordenadas confirmadas en el sistema, la pantalla de venta **reutiliza de inmediato la primera coordenada grabada** sin reactivar ni esperar al sensor GPS del teléfono.
+  - Esto agiliza la toma de pedidos, evita errores de precisión por rebote de señal y ahorra batería.
+  - Si el cliente es nuevo o nunca tuvo coordenadas, el sistema capturará el GPS en la primera venta o foto de fachada y a partir de ese momento quedará bloqueada como coordenada canónica.
+
+## 14. Buenas prácticas operativas
 - Use un nombre único por dispositivo.
 - Cambie de inmediato la contraseña temporal.
 - Cierre sesión al entregar o perder un teléfono y solicite revocación del dispositivo.

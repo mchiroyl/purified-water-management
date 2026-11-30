@@ -18,7 +18,8 @@ const schema = z.object({
   timezone: z.string().min(3).max(80),
   receiptPrefix: z.string().min(1).max(20),
   nextReceiptNumber: z.number().int().positive(),
-  documentLegend: z.string().max(500)
+  documentLegend: z.string().max(500),
+  allowSellerHousePhotoRegistration: z.boolean().optional()
 });
 
 type CompanyForm = z.infer<typeof schema>;
@@ -31,7 +32,7 @@ export function CompanyConfigurationPage() {
   const query = useQuery({ queryKey: ['company-configuration'], queryFn: () => apiRequest<CompanyResponse>('/company-configuration') });
   const { register, handleSubmit, reset, formState: { errors } } = useForm<CompanyForm>({
     resolver: zodResolver(schema),
-    defaultValues: { currencyCode: 'GTQ', timezone: 'America/Guatemala', receiptPrefix: 'V', nextReceiptNumber: 1, phone: '', whatsapp: '', email: '', documentLegend: '' }
+    defaultValues: { currencyCode: 'GTQ', timezone: 'America/Guatemala', receiptPrefix: 'V', nextReceiptNumber: 1, phone: '', whatsapp: '', email: '', documentLegend: '', allowSellerHousePhotoRegistration: false }
   });
   useEffect(() => { if (query.data) reset(query.data); }, [query.data, reset]);
 
@@ -92,6 +93,15 @@ export function CompanyConfigurationPage() {
         <label>Prefijo de comprobantes<input {...register('receiptPrefix')} /></label>
         <label>Siguiente número de comprobante<input type="number" min="1" {...register('nextReceiptNumber', { valueAsNumber: true })} /></label>
         <label className="wide">Texto para documentos<textarea {...register('documentLegend')} /></label>
+        <div className="wide" style={{ background: '#f8fafc', padding: '16px', borderRadius: '8px', border: '1px solid #e2e8f0', marginTop: '8px' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer', fontWeight: 600 }}>
+            <input type="checkbox" {...register('allowSellerHousePhotoRegistration')} style={{ width: '20px', height: '20px', cursor: 'pointer' }} />
+            <span>Permitir a vendedores registrar fotos de fachadas de casas (Permiso Temporal)</span>
+          </label>
+          <p style={{ margin: '6px 0 0 32px', fontSize: '0.875rem', color: '#64748b' }}>
+            Al activar este permiso, los vendedores podrán tomar la foto de la fachada de cada cliente desde su teléfono móvil. No podrán modificar ningún otro dato del cliente. Al terminar la campaña de fotos, desactive esta casilla para revocar el permiso.
+          </p>
+        </div>
         {Object.keys(errors).length > 0 && <div className="alert error wide">Revisa los campos marcados.</div>}
         {mutation.error && <div className="alert error wide">{mutation.error.message}</div>}
         {message && <div className="alert success wide">{message}</div>}

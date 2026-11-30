@@ -18,6 +18,15 @@ public record CompanyConfigurationRequest(
         @NotBlank @Size(min = 3, max = 80) String timezone,
         @NotBlank @Size(max = 20) @Pattern(regexp = "[A-Za-z0-9-]+") String receiptPrefix,
         @Positive long nextReceiptNumber,
-        @Size(max = 500) String documentLegend
+        @Size(max = 500) String documentLegend,
+        Boolean allowSellerHousePhotoRegistration
 ) {
+    public CompanyConfigurationRequest(
+            String commercialName, String legalName, String taxId, String address, String phone,
+            String whatsapp, String email, String currencyCode, String timezone, String receiptPrefix,
+            long nextReceiptNumber, String documentLegend
+    ) {
+        this(commercialName, legalName, taxId, address, phone, whatsapp, email, currencyCode, timezone,
+                receiptPrefix, nextReceiptNumber, documentLegend, false);
+    }
 }

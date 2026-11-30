@@ -4,6 +4,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { PageHeader } from '../../app/PageHeader';
 import { apiRequest } from '../../services/apiClient';
 import { calendarOnlyProps, currentMonthDateBounds } from '../../utils/dateInput';
+import { formatWholeUnits, toWholeInt } from '../../utils/formatUnits';
 import { captureCurrentLocation } from '../../services/geolocation';
 import { RouteMapPanel, type RouteMapData } from '../routes/RouteMapPanel';
 import { VendorItineraryMap } from '../routes/VendorItineraryMap';
@@ -395,7 +396,7 @@ export function RouteLoadsPage({
                     {products.data?.filter(product => product.active && product.controlsInventory).map(product => {
                       const selectedLoc = locations.data?.find(l => l.id === form.sourceLocationId);
                       const bal = selectedLoc?.balances?.find(b => b.productId === product.id);
-                      const stockText = form.sourceLocationId ? (bal ? ` (Stock: ${bal.quantityBaseUnits} ${bal.baseUnitCode})` : ' (Stock: 0)') : '';
+                      const stockText = form.sourceLocationId ? (bal ? ` (Stock: ${formatWholeUnits(bal.quantityBaseUnits)} ${bal.baseUnitCode})` : ' (Stock: 0)') : '';
                       return (
                         <option value={product.id} key={product.id}>
                           {product.code} · {product.name}{stockText}
@@ -406,7 +407,7 @@ export function RouteLoadsPage({
                 </label>
                 <label>
                   Cantidad
-                  <input required type="number" min="0.0001" step="0.0001" value={item.quantityBaseUnits} onChange={event => setItems(items.map((row, rowIndex) => rowIndex === index ? { ...row, quantityBaseUnits: Number(event.target.value) } : row))} />
+                  <input required type="number" min="1" step="1" inputMode="numeric" value={item.quantityBaseUnits} onChange={event => setItems(items.map((row, rowIndex) => rowIndex === index ? { ...row, quantityBaseUnits: toWholeInt(event.target.value) } : row))} />
                 </label>
                 {items.length > 1 && (
                   <button type="button" className="secondary" onClick={() => setItems(items.filter((_row, rowIndex) => rowIndex !== index))}>
@@ -507,7 +508,7 @@ export function RouteLoadsPage({
                               <span className="inventory-balance-chip" key={item.id}>
                                 <span>{item.productName}:</span>
                                 <strong>
-                                  {Number(item.quantityBaseUnits).toLocaleString('es-GT')} {item.baseUnitCode}
+                                  {formatWholeUnits(item.quantityBaseUnits)} {item.baseUnitCode}
                                 </strong>
                               </span>
                             ))}
@@ -516,7 +517,7 @@ export function RouteLoadsPage({
                             <div style={{ marginTop: '0.35rem', fontSize: '0.78rem', color: '#b45309', display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
                               {load.corrections.map(c => (
                                 <span key={c.id} style={{ background: '#fef3c7', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                                  ⚠️ {c.productName}: {Number(c.quantityDelta) > 0 ? '+' : ''}{Number(c.quantityDelta).toLocaleString('es-GT')} ({c.reason})
+                                  ⚠️ {c.productName}: {Number(c.quantityDelta) > 0 ? '+' : ''}{formatWholeUnits(c.quantityDelta)} ({c.reason})
                                 </span>
                               ))}
                             </div>
@@ -739,9 +740,10 @@ export function RouteLoadsPage({
                   required
                   aria-label={`Cantidad corrección ${correctingLoad.loadNumber}`}
                   type="number"
-                  step="0.0001"
+                  step="1"
+                  inputMode="numeric"
                   value={correctionForm.quantityDelta}
-                  onChange={e => setCorrectionForm({ ...correctionForm, quantityDelta: Number(e.target.value) })}
+                  onChange={e => setCorrectionForm({ ...correctionForm, quantityDelta: toWholeInt(e.target.value) })}
                 />
               </label>
               <label className="wide">

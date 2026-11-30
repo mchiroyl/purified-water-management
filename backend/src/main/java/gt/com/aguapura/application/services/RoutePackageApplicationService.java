@@ -15,11 +15,9 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -77,12 +75,13 @@ public class RoutePackageApplicationService {
                     companyData.timezone() != null ? companyData.timezone() : "America/Guatemala",
                     companyData.receiptPrefix() != null ? companyData.receiptPrefix() : "REC-",
                     (int) companyData.version(),
-                    nowIso
+                    nowIso,
+                    companyData.allowSellerHousePhotoRegistration()
             );
         } else {
             companyConfigSnapshot = new RoutePackageResponse.CompanyConfigurationSnapshot(
                     UUID.randomUUID().toString(), "Agua Pura", "Agua Pura", "CF",
-                    Map.of(), null, "GTQ", "America/Guatemala", "REC-", 1, nowIso
+                    Map.of(), null, "GTQ", "America/Guatemala", "REC-", 1, nowIso, false
             );
         }
 
@@ -165,7 +164,8 @@ public class RoutePackageApplicationService {
                         c.whatsapp(),
                         c.confirmedLatitude() != null ? c.confirmedLatitude().toPlainString() : null,
                         c.confirmedLongitude() != null ? c.confirmedLongitude().toPlainString() : null,
-                        nowIso
+                        nowIso,
+                        c.housePhotoFileId() != null ? "/api/customers/" + c.id() + "/house-photo?v=" + c.housePhotoFileId() : null
                 ))
                 .toList();
 
@@ -239,13 +239,10 @@ public class RoutePackageApplicationService {
             }
         }
 
-        // Special prices for route customers
-        Set<UUID> routeCustomerIds = new HashSet<>();
-        customerSnapshots.forEach(c -> routeCustomerIds.add(UUID.fromString(c.id())));
-
+        // Special prices: include all active authorized special prices so any customer
+        // has their authorized pricing available offline without network signal.
         List<PricingPort.SpecialPriceView> allSpecialPrices = pricingPort.findSpecialPrices();
         List<RoutePackageResponse.SpecialPriceSnapshot> specialPriceSnapshots = allSpecialPrices.stream()
-                .filter(sp -> routeCustomerIds.contains(sp.customerId()))
                 .filter(sp -> "ACTIVE".equalsIgnoreCase(sp.status()))
                 .map(sp -> new RoutePackageResponse.SpecialPriceSnapshot(
                         sp.id().toString(),

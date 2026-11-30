@@ -1,5 +1,6 @@
 package gt.com.aguapura.application.dto.loading;
 
+import gt.com.aguapura.application.dto.validation.WholeNumber;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -22,7 +23,7 @@ public record CreateRouteLoadRequest(
 ) {
     public record ItemRequest(
             @NotNull UUID productId,
-            @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 14, fraction = 4)
+            @NotNull @DecimalMin("1") @Digits(integer = 14, fraction = 4) @WholeNumber
             BigDecimal quantityBaseUnits
     ) {
     }

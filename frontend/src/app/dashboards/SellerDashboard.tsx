@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { formatWholeUnits } from '../../utils/formatUnits';
 import { useQuery } from '@tanstack/react-query';
 import {
   Truck,
@@ -1039,10 +1040,10 @@ export function SellerDashboard({
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '5px' }}>
             <span style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0f172a', fontFeatureSettings: '"tnum"', lineHeight: 1.2 }}>
-              {jugsRemaining}
+              {formatWholeUnits(jugsRemaining)}
             </span>
             <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-              restantes de {jugsLoaded || totalLoadedUnits}
+              restantes de {formatWholeUnits(jugsLoaded || totalLoadedUnits)}
             </span>
           </div>
         </div>
@@ -1303,7 +1304,7 @@ export function SellerDashboard({
         }}>
           <div>
             <div style={{ fontSize: '1.75rem', fontWeight: 900, color: '#0891b2', fontFeatureSettings: '"tnum"', lineHeight: 1.1 }}>
-              {jugsLoaded}
+              {formatWholeUnits(jugsLoaded)}
             </div>
             <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '3px' }}>
               cargados
@@ -1312,7 +1313,7 @@ export function SellerDashboard({
 
           <div>
             <div style={{ fontSize: '1.75rem', fontWeight: 900, color: '#059669', fontFeatureSettings: '"tnum"', lineHeight: 1.1 }}>
-              {jugsEmptyRecovered}
+              {formatWholeUnits(jugsEmptyRecovered)}
             </div>
             <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '3px' }}>
               vacíos recogidos
@@ -1321,7 +1322,7 @@ export function SellerDashboard({
 
           <div>
             <div style={{ fontSize: '1.75rem', fontWeight: 900, color: '#d97706', fontFeatureSettings: '"tnum"', lineHeight: 1.1 }}>
-              {totalJugsLentOnRoute}
+              {formatWholeUnits(totalJugsLentOnRoute)}
             </div>
             <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '3px' }}>
               pendientes
@@ -1447,19 +1448,19 @@ export function SellerDashboard({
                     <div>
                       <div style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 600 }}>Cargado</div>
                       <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', fontFeatureSettings: '"tnum"' }}>
-                        {item.quantityBaseUnits}
+                        {formatWholeUnits(item.quantityBaseUnits)}
                       </div>
                     </div>
                     <div style={{ borderLeft: '1px solid #e2e8f0', borderRight: '1px solid #e2e8f0' }}>
                       <div style={{ fontSize: '0.68rem', color: '#0284c7', fontWeight: 600 }}>Vendido</div>
                       <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0284c7', fontFeatureSettings: '"tnum"' }}>
-                        {item.soldQty}
+                        {formatWholeUnits(item.soldQty)}
                       </div>
                     </div>
                     <div>
                       <div style={{ fontSize: '0.68rem', color: item.remainingOnTruck > 0 ? '#059669' : '#dc2626', fontWeight: 600 }}>Restante</div>
                       <div style={{ fontSize: '1.05rem', fontWeight: 800, color: item.remainingOnTruck > 0 ? '#059669' : '#dc2626', fontFeatureSettings: '"tnum"' }}>
-                        {item.remainingOnTruck}
+                        {formatWholeUnits(item.remainingOnTruck)}
                       </div>
                     </div>
                   </div>

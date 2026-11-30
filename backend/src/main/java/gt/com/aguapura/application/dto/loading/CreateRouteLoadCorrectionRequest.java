@@ -1,5 +1,6 @@
 package gt.com.aguapura.application.dto.loading;
 
+import gt.com.aguapura.application.dto.validation.WholeNumber;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -10,7 +11,7 @@ import java.util.UUID;
 
 public record CreateRouteLoadCorrectionRequest(
         @NotNull UUID productId,
-        @NotNull @Digits(integer = 14, fraction = 4) BigDecimal quantityDelta,
+        @NotNull @Digits(integer = 14, fraction = 4) @WholeNumber BigDecimal quantityDelta,
         @NotBlank @Size(max = 500) String reason
 ) {
 }

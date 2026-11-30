@@ -59,13 +59,42 @@ class CustomerRouteApplicationServiceTest {
         assertThat(persistence.deletedCustomerId).isEqualTo(customer);
     }
 
+    @Test
+    void storesAndRetrievesHousePhoto() {
+        UUID actor = UUID.randomUUID();
+        var created = service.createCustomer(new CreateCustomerRequest("C-001", "Tienda La Bendicion",
+                "Don Juan", "55550101", "", "Calle Real", "PERMANENT", false, BigDecimal.ZERO), actor);
+        byte[] photoContent = new byte[]{ (byte)0xff, (byte)0xd8, (byte)0xff, (byte)0xe0, 0, 0, 0, 0 };
+        var updated = service.uploadHousePhoto(created.id(), "fachada.jpg", "image/jpeg", photoContent, actor);
+        assertThat(updated.id()).isEqualTo(created.id());
+
+        var photo = service.getHousePhoto(created.id());
+        assertThat(photo.mediaType()).isEqualTo("image/jpeg");
+        assertThat(photo.content()).isEqualTo(photoContent);
+    }
+
+    @Test
+    void rejectsEmptyOrExcessivePhoto() {
+        UUID customerId = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        assertThatThrownBy(() -> service.uploadHousePhoto(customerId, "fachada.jpg", "image/jpeg", new byte[0], actor))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("La fotografía de la fachada debe pesar entre 1 byte y 5 MB.");
+    }
+
     private static final class FakeCustomerRoutePort implements CustomerRoutePort {
         private NewCustomer createdCustomer;
         private boolean duplicate;
         private NewCustomerRoute assignment;
         @Override public boolean customerCodeExists(String code) { return false; }
         @Override public boolean hasPotentialDuplicate(String normalizedName, String normalizedPhone, String whatsapp) { return duplicate; }
-        @Override public CustomerView createCustomer(NewCustomer customer) { createdCustomer = customer; return customerView(customer); }
+        private final List<CustomerView> customerList = new ArrayList<>();
+        @Override public CustomerView createCustomer(NewCustomer customer) {
+            createdCustomer = customer;
+            var view = customerView(customer);
+            customerList.add(view);
+            return view;
+        }
         @Override public CustomerView updateCustomer(UUID id, UpdateCustomer customer) {
             return new CustomerView(id, "CLI-000001", customer.name(), customer.contactName(),
                     customer.phone(), customer.whatsapp(), customer.addressReference(), "PERMANENT",
@@ -74,7 +103,7 @@ class CustomerRouteApplicationServiceTest {
         }
         private UUID deletedCustomerId;
         @Override public void deleteCustomer(UUID id) { deletedCustomerId = id; }
-        @Override public List<CustomerView> findCustomers(Optional<UUID> sellerId) { return new ArrayList<>(); }
+        @Override public List<CustomerView> findCustomers(Optional<UUID> sellerId) { return customerList; }
         @Override public RouteView assignCustomerRoute(NewCustomerRoute item) { assignment = item; return routeView(item.routeId()); }
         @Override public boolean routeCodeExists(String code) { return false; }
         @Override public RouteView createRoute(NewRoute route) { return null; }
@@ -90,6 +119,15 @@ class CustomerRouteApplicationServiceTest {
         @Override public RouteView assignRoute(NewRouteAssignment assignment) { return null; }
         @Override public RouteView unassignRoute(UUID routeId) { return routeView(routeId); }
         @Override public Optional<UUID> findSellerIdByUserId(UUID userId) { return Optional.empty(); }
+
+        private final java.util.Map<UUID, HousePhotoFile> photos = new java.util.HashMap<>();
+        @Override public UUID saveHousePhoto(UUID customerId, String originalName, String mediaType, byte[] content, UUID actorId) {
+            UUID id = UUID.randomUUID();
+            photos.put(customerId, new HousePhotoFile(id, mediaType, content));
+            return id;
+        }
+        @Override public void deleteHousePhoto(UUID customerId, UUID actorId) { photos.remove(customerId); }
+        @Override public Optional<HousePhotoFile> findHousePhoto(UUID customerId) { return Optional.ofNullable(photos.get(customerId)); }
 
         private CustomerView customerView(NewCustomer customer) {
             return new CustomerView(UUID.randomUUID(), customer.code(), customer.name(), customer.contactName(),

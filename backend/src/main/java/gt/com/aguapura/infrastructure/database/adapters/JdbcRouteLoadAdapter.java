@@ -10,7 +10,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -129,14 +132,105 @@ public class JdbcRouteLoadAdapter implements RouteLoadPort {
 
     @Override
     public List<LoadView> findLoads(Optional<UUID> sellerUserId) {
-        String filter = sellerUserId.isPresent() ? """
-                 AND EXISTS(SELECT 1 FROM route_assignment ra JOIN seller s ON s.id=ra.seller_id
-                    WHERE ra.route_id=rl.route_id AND s.user_id=:sellerUserId AND s.status='ACTIVE'
-                      AND (ra.valid_to IS NULL OR ra.valid_to>=current_date))
-                """ : "";
-        var statement = jdbc.sql(loadSelect() + filter + " ORDER BY rl.planned_date DESC,rl.load_number DESC");
+        return findLoads(sellerUserId, Optional.empty(), Optional.empty(), false);
+    }
+
+    @Override
+    public List<LoadView> findLoads(Optional<UUID> sellerUserId, Optional<LocalDate> from,
+                                    Optional<LocalDate> to, boolean activeOnly) {
+        StringBuilder sql = new StringBuilder(loadSelect());
+        if (sellerUserId.isPresent()) {
+            sql.append("""
+                     AND EXISTS(SELECT 1 FROM route_assignment ra JOIN seller s ON s.id=ra.seller_id
+                        WHERE ra.route_id=rl.route_id AND s.user_id=:sellerUserId AND s.status='ACTIVE'
+                          AND (ra.valid_to IS NULL OR ra.valid_to>=current_date))
+                    """);
+        }
+        if (activeOnly) {
+            sql.append(" AND rl.status IN ('PREPARED','WAREHOUSE_CONFIRMED','RECEIVED','STARTED') ");
+        } else {
+            if (from.isPresent() && to.isPresent()) {
+                sql.append(" AND ((rl.planned_date >= :from AND rl.planned_date <= :to) OR rl.status IN ('PREPARED','WAREHOUSE_CONFIRMED','RECEIVED','STARTED')) ");
+            } else if (from.isPresent()) {
+                sql.append(" AND (rl.planned_date >= :from OR rl.status IN ('PREPARED','WAREHOUSE_CONFIRMED','RECEIVED','STARTED')) ");
+            } else if (to.isPresent()) {
+                sql.append(" AND rl.planned_date <= :to ");
+            }
+        }
+        sql.append(" ORDER BY rl.planned_date DESC, rl.load_number DESC ");
+        var statement = jdbc.sql(sql.toString());
         if (sellerUserId.isPresent()) statement = statement.param("sellerUserId", sellerUserId.get());
-        return statement.query((rs, row) -> loadRow(rs)).list().stream().map(this::withDetails).toList();
+        if (!activeOnly) {
+            if (from.isPresent()) statement = statement.param("from", from.get());
+            if (to.isPresent()) statement = statement.param("to", to.get());
+        }
+        List<LoadView> loads = statement.query((rs, row) -> loadRow(rs)).list();
+        if (loads.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> loadIds = loads.stream().map(LoadView::id).toList();
+        Map<UUID, List<ItemView>> itemsByLoad = fetchItemsBatch(loadIds);
+        Map<UUID, List<CorrectionView>> correctionsByLoad = fetchCorrectionsBatch(loadIds);
+        return loads.stream().map(load -> new LoadView(
+                load.id(), load.loadNumber(), load.routeId(), load.routeCode(), load.routeName(),
+                load.sourceLocationId(), load.sourceLocationCode(), load.sourceLocationName(),
+                load.targetLocationId(), load.targetLocationCode(), load.targetLocationName(),
+                load.plannedDate(), load.notes(), load.status(), load.createdBy(),
+                load.createdByUsername(), load.createdAt(), load.warehouseConfirmedBy(),
+                load.warehouseConfirmedByUsername(), load.warehouseConfirmedDeviceId(),
+                load.warehouseConfirmedAt(), load.sellerReceivedBy(), load.sellerReceivedByUsername(),
+                load.sellerReceivedDeviceId(), load.sellerReceivedAt(), load.loadType(),
+                load.startedBy(), load.startedByUsername(), load.startedDeviceId(), load.startedAt(),
+                itemsByLoad.getOrDefault(load.id(), List.of()),
+                correctionsByLoad.getOrDefault(load.id(), List.of())
+        )).toList();
+    }
+
+    private Map<UUID, List<ItemView>> fetchItemsBatch(List<UUID> loadIds) {
+        if (loadIds.isEmpty()) return Map.of();
+        var rows = jdbc.sql("""
+                SELECT rli.route_load_id,rli.id,rli.product_id,p.code product_code,p.name product_name,
+                       u.code base_unit_code,rli.quantity_base_units
+                FROM route_load_item rli JOIN product p ON p.id=rli.product_id
+                JOIN unit_of_measure u ON u.id=p.base_unit_id
+                WHERE rli.route_load_id IN (:ids) ORDER BY p.name,p.code
+                """).param("ids", loadIds).query((rs, row) -> Map.entry(
+                rs.getObject("route_load_id", UUID.class),
+                new ItemView(rs.getObject("id", UUID.class),
+                        rs.getObject("product_id", UUID.class), rs.getString("product_code"),
+                        rs.getString("product_name"), rs.getString("base_unit_code"),
+                        rs.getBigDecimal("quantity_base_units"))
+        )).list();
+        Map<UUID, List<ItemView>> map = new HashMap<>();
+        for (var entry : rows) {
+            map.computeIfAbsent(entry.getKey(), k -> new ArrayList<>()).add(entry.getValue());
+        }
+        return map;
+    }
+
+    private Map<UUID, List<CorrectionView>> fetchCorrectionsBatch(List<UUID> loadIds) {
+        if (loadIds.isEmpty()) return Map.of();
+        var rows = jdbc.sql("""
+                SELECT rlc.route_load_id,rlc.id,rlc.product_id,p.code product_code,p.name product_name,
+                       rlc.quantity_delta,rlc.reason,rlc.actor_id,u.username actor_username,
+                       rlc.device_id,rlc.created_at
+                FROM route_load_correction rlc JOIN product p ON p.id=rlc.product_id
+                JOIN app_user u ON u.id=rlc.actor_id
+                WHERE rlc.route_load_id IN (:ids) ORDER BY rlc.created_at DESC
+                """).param("ids", loadIds).query((rs, row) -> Map.entry(
+                rs.getObject("route_load_id", UUID.class),
+                new CorrectionView(rs.getObject("id", UUID.class),
+                        rs.getObject("product_id", UUID.class), rs.getString("product_code"),
+                        rs.getString("product_name"), rs.getBigDecimal("quantity_delta"),
+                        rs.getString("reason"), rs.getObject("actor_id", UUID.class),
+                        rs.getString("actor_username"), rs.getObject("device_id", UUID.class),
+                        instant(rs, "created_at"))
+        )).list();
+        Map<UUID, List<CorrectionView>> map = new HashMap<>();
+        for (var entry : rows) {
+            map.computeIfAbsent(entry.getKey(), k -> new ArrayList<>()).add(entry.getValue());
+        }
+        return map;
     }
 
     @Override

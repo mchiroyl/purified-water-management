@@ -6,10 +6,12 @@ import gt.com.aguapura.application.dto.waste.WasteIndicatorResponse;
 import gt.com.aguapura.application.dto.waste.WasteResponse;
 import gt.com.aguapura.application.dto.waste.WasteTypeRequest;
 import gt.com.aguapura.application.dto.waste.WasteTypeResponse;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.WastePort;
 import gt.com.aguapura.domain.exceptions.BusinessException;
 import gt.com.aguapura.domain.exceptions.ErrorCategory;
 import gt.com.aguapura.domain.waste.WasteReviewPolicy;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +30,9 @@ public class WasteApplicationService {
     private final WastePort persistence;
     private final InventoryApplicationService inventory;
     private final AuditApplicationService audit;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
 
     public WasteApplicationService(WastePort persistence, InventoryApplicationService inventory) {
         this(persistence, inventory, null);
@@ -79,6 +84,9 @@ public class WasteApplicationService {
         if (audit != null) audit.record(actorId, deviceId, "CREATE_WASTE", "WASTE", result.id(), Map.of(),
                 Map.of("routeId", result.routeId(), "reportedBaseUnits", result.reportedBaseUnits(),
                         "status", result.status(), "evidenceCount", result.evidence().size()));
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard"));
+        }
         return result;
     }
 
@@ -136,6 +144,9 @@ public class WasteApplicationService {
         if (audit != null) audit.record(actorId, deviceId, action, "WASTE", id, Map.of(),
                 Map.of("status", result.status(), "approvedBaseUnits", result.approvedBaseUnits(),
                         "pendingBaseUnits", result.pendingDifferenceBaseUnits()));
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard", "inventory"));
+        }
         return result;
     }
 

@@ -2,6 +2,7 @@ package gt.com.aguapura.application.ports;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +18,9 @@ public interface SettlementPort {
     void reconcileClosedSettlementCash(UUID routeLoadId);
     SettlementView findSettlementByRouteLoadId(UUID routeLoadId);
     List<SettlementView> findAll(Optional<UUID> sellerUserId);
+    default List<SettlementView> findAll(Optional<UUID> sellerUserId, Optional<LocalDate> from, Optional<LocalDate> to) {
+        return findAll(sellerUserId);
+    }
 
     record Source(UUID routeLoadId, long loadNumber, UUID routeId, String routeCode,
                   String routeName, String sellerName, String loadStatus, Instant startedAt,

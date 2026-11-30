@@ -6,8 +6,11 @@ import gt.com.aguapura.application.dto.credit.CreditPaymentRequest;
 import gt.com.aguapura.application.dto.credit.CreditPaymentResponse;
 import gt.com.aguapura.application.dto.credit.CreditRoutePendingResponse;
 import gt.com.aguapura.application.dto.credit.CreditStatementResponse;
+import gt.com.aguapura.application.events.DashboardUpdateEvent;
 import gt.com.aguapura.application.ports.CreditPaymentPort;
 import gt.com.aguapura.application.ports.CreditPaymentVoucherPdfPort;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +23,9 @@ public class CreditPaymentApplicationService {
     private final CreditPaymentPort port;
     private final CreditPaymentVoucherPdfPort voucherPdf;
 
+    @Autowired(required = false)
+    private ApplicationEventPublisher events;
+
     public CreditPaymentApplicationService(CreditPaymentPort port, CreditPaymentVoucherPdfPort voucherPdf) {
         this.port = port;
         this.voucherPdf = voucherPdf;
@@ -27,12 +33,20 @@ public class CreditPaymentApplicationService {
 
     @Transactional
     public CreditPaymentResponse recordPayment(CreditPaymentRequest request, UUID actorId, UUID deviceId) {
-        return port.recordPayment(request, actorId, deviceId);
+        var result = port.recordPayment(request, actorId, deviceId);
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard", "settlements"));
+        }
+        return result;
     }
 
     @Transactional
     public CreditPaymentResponse decidePayment(UUID paymentId, CreditDecisionRequest request, UUID deciderId) {
-        return port.decidePayment(paymentId, request, deciderId);
+        var result = port.decidePayment(paymentId, request, deciderId);
+        if (events != null) {
+            events.publishEvent(DashboardUpdateEvent.of("DASHBOARD_UPDATED", "dashboard", "settlements"));
+        }
+        return result;
     }
 
     public CreditPaymentResponse findById(UUID paymentId) {

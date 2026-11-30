@@ -62,6 +62,9 @@ public class CompanyConfigurationJpaEntity {
     @Column(name = "document_legend", nullable = false, length = 500)
     private String documentLegend;
 
+    @Column(name = "allow_seller_house_photo_registration", nullable = false)
+    private boolean allowSellerHousePhotoRegistration = false;
+
     @Version
     private long version;
 
@@ -105,10 +108,12 @@ public class CompanyConfigurationJpaEntity {
     public UUID getLogoFileId() { return logoFileId; }
     public String getDocumentLegend() { return documentLegend; }
     public long getVersion() { return version; }
+    public boolean isAllowSellerHousePhotoRegistration() { return allowSellerHousePhotoRegistration; }
 
     public void update(String commercialName, String legalName, String taxId, String address,
                        String phone, String whatsapp, String email, String currencyCode,
-                       String timezone, String receiptPrefix, long nextReceiptNumber, String documentLegend) {
+                       String timezone, String receiptPrefix, long nextReceiptNumber, String documentLegend,
+                       boolean allowSellerHousePhotoRegistration) {
         this.commercialName = commercialName;
         this.legalName = legalName;
         this.taxId = taxId;
@@ -121,6 +126,14 @@ public class CompanyConfigurationJpaEntity {
         this.receiptPrefix = receiptPrefix.toUpperCase();
         this.nextReceiptNumber = nextReceiptNumber;
         this.documentLegend = documentLegend;
+        this.allowSellerHousePhotoRegistration = allowSellerHousePhotoRegistration;
+    }
+
+    public void update(String commercialName, String legalName, String taxId, String address,
+                       String phone, String whatsapp, String email, String currencyCode,
+                       String timezone, String receiptPrefix, long nextReceiptNumber, String documentLegend) {
+        update(commercialName, legalName, taxId, address, phone, whatsapp, email, currencyCode,
+                timezone, receiptPrefix, nextReceiptNumber, documentLegend, false);
     }
 
     public void updateLogo(UUID logoFileId) { this.logoFileId = logoFileId; }

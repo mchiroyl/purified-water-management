@@ -227,14 +227,39 @@ public class JdbcSalesAdapter implements SalesPort {
 
     @Override
     public List<SaleView> findSales(Optional<UUID> sellerUserId) {
-        String filter = sellerUserId.isPresent() ? """
-                 AND (seller.user_id = :sellerUserId
-                      OR s.created_by = :sellerUserId
-                      OR EXISTS(SELECT 1 FROM route_assignment ra JOIN seller own ON own.id = ra.seller_id WHERE ra.route_id = s.route_id AND own.user_id = :sellerUserId)
-                      OR EXISTS(SELECT 1 FROM route_load rl WHERE rl.route_id = s.route_id AND (rl.seller_received_by = :sellerUserId OR rl.created_by = :sellerUserId)))
-                """ : "";
-        var statement = jdbc.sql(saleSelect() + filter + " ORDER BY s.created_at DESC");
+        return findSales(sellerUserId, Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    @Override
+    public List<SaleView> findSales(Optional<UUID> sellerUserId, Optional<Instant> fromInclusive,
+                                    Optional<Instant> toExclusive, Optional<Integer> limit) {
+        StringBuilder sql = new StringBuilder(saleSelect());
+        if (sellerUserId.isPresent()) {
+            sql.append("""
+                     AND (seller.user_id = :sellerUserId
+                          OR s.created_by = :sellerUserId
+                          OR EXISTS(SELECT 1 FROM route_assignment ra JOIN seller own ON own.id = ra.seller_id WHERE ra.route_id = s.route_id AND own.user_id = :sellerUserId)
+                          OR EXISTS(SELECT 1 FROM route_load rl WHERE rl.route_id = s.route_id AND (rl.seller_received_by = :sellerUserId OR rl.created_by = :sellerUserId)))
+                    """);
+        }
+        if (fromInclusive.isPresent()) {
+            sql.append(" AND s.created_at >= :fromInclusive ");
+        }
+        if (toExclusive.isPresent()) {
+            sql.append(" AND s.created_at < :toExclusive ");
+        }
+        sql.append(" ORDER BY s.created_at DESC ");
+        if (limit.isPresent()) {
+            sql.append(" LIMIT :limit ");
+        }
+        var statement = jdbc.sql(sql.toString());
         if (sellerUserId.isPresent()) statement = statement.param("sellerUserId", sellerUserId.get());
+        if (fromInclusive.isPresent()) statement = statement.param("fromInclusive", Timestamp.from(fromInclusive.get()));
+        if (toExclusive.isPresent()) statement = statement.param("toExclusive", Timestamp.from(toExclusive.get()));
+        if (limit.isPresent()) {
+            int bounded = Math.max(1, Math.min(limit.get(), 5000));
+            statement = statement.param("limit", bounded);
+        }
         List<SaleView> sales = statement.query((rs, row) -> saleRow(rs)).list();
         if (sales.isEmpty()) {
             return List.of();

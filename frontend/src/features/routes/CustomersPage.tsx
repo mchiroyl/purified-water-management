@@ -22,8 +22,10 @@ import {
   Users,
   ChevronDown,
   ChevronUp,
+  Camera,
 } from 'lucide-react';
 import { CustomerLocationModal } from './CustomerLocationModal';
+import { CustomerHousePhotoModal } from './CustomerHousePhotoModal';
 
 type CustomersPageProps = {
   canManage: boolean;
@@ -75,6 +77,13 @@ export function CustomersPage({ canManage, canCreateRouteCustomer = false,
     validFrom: string;
   } | null>(null);
   const [locationModalCustomer, setLocationModalCustomer] = useState<Customer | null>(null);
+  const [photoModalCustomer, setPhotoModalCustomer] = useState<Customer | null>(null);
+
+  const companyConfigQuery = useQuery({
+    queryKey: ['company-configuration'],
+    queryFn: () => apiRequest<any>('/company-configuration'),
+  });
+  const allowSellerPhoto = companyConfigQuery.data?.allowSellerHousePhotoRegistration ?? false;
   const [selectedRouteFilter, setSelectedRouteFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped');
@@ -328,6 +337,28 @@ export function CustomersPage({ canManage, canCreateRouteCustomer = false,
                       >
                         ⚡ Vender
                       </button>
+                      {(canManage || allowSellerPhoto || Boolean(customer.housePhotoUrl)) && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          style={{
+                            padding: '0.2rem 0.6rem',
+                            fontSize: '0.85rem',
+                            color: customer.housePhotoUrl ? '#16a34a' : '#475569',
+                            borderColor: customer.housePhotoUrl ? '#bbf7d0' : '#cbd5e1',
+                            backgroundColor: customer.housePhotoUrl ? '#f0fdf4' : '#f8fafc',
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                          }}
+                          title={customer.housePhotoUrl ? 'Ver o actualizar foto de fachada' : 'Registrar foto de fachada'}
+                          onClick={() => setPhotoModalCustomer(customer)}
+                        >
+                          <Camera size={13} strokeWidth={2} />
+                          {customer.housePhotoUrl ? 'Fachada ✓' : 'Fachada'}
+                        </button>
+                      )}
                       {canManage && (
                         <>
                           <button
@@ -1320,6 +1351,20 @@ export function CustomersPage({ canManage, canCreateRouteCustomer = false,
           customerId={locationModalCustomer.id}
           customerName={locationModalCustomer.name}
           onClose={() => setLocationModalCustomer(null)}
+        />
+      )}
+
+      {/* ── Modal de fotografía de fachada de vivienda ── */}
+      {photoModalCustomer && (
+        <CustomerHousePhotoModal
+          customerId={photoModalCustomer.id}
+          customerName={photoModalCustomer.name}
+          customerCode={photoModalCustomer.code}
+          currentPhotoUrl={photoModalCustomer.housePhotoUrl}
+          canCapture={canManage || allowSellerPhoto}
+          isAdmin={canManage}
+          onClose={() => setPhotoModalCustomer(null)}
+          onSuccess={() => void queryClient.invalidateQueries({ queryKey: ['customers'] })}
         />
       )}
     </main>

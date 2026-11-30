@@ -3,6 +3,7 @@ import { useState, useMemo } from 'react';
 import { PageHeader } from '../../app/PageHeader';
 import { useSync } from '../../offline/SyncContext';
 import { apiRequest } from '../../services/apiClient';
+import { formatWholeUnits } from '../../utils/formatUnits';
 
 type RouteLoad = { id: string; loadNumber: string; routeCode: string; routeName: string; status: string };
 type SettlementItem = { id: string; productName: string; loadedUnits: number; soldUnits: number;
@@ -736,7 +737,7 @@ export function SettlementPage({ canClose, canReceiveCash }: { canClose: boolean
                     Conciliación Física de Inventario
                   </span>
                   <small style={{ color: '#64748b', fontSize: '0.72rem' }}>
-                    Devoluciones de clientes: {item.items.reduce((sum, row) => sum + Number(row.customerReturnUnits), 0)}
+                    Devoluciones de clientes: {formatWholeUnits(item.items.reduce((sum, row) => sum + Number(row.customerReturnUnits), 0))}
                   </small>
                 </div>
                 <table style={{ width: '100%', fontSize: '0.8rem', borderCollapse: 'collapse', textAlign: 'center' }}>
@@ -754,12 +755,12 @@ export function SettlementPage({ canClose, canReceiveCash }: { canClose: boolean
                     {item.items.map(row => (
                       <tr key={row.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                         <td style={{ textAlign: 'left', padding: '0.35rem 0.75rem', fontWeight: 600, color: '#1e293b' }}>{row.productName}</td>
-                        <td style={{ padding: '0.35rem', color: '#475569' }}>{Number(row.loadedUnits)}</td>
-                        <td style={{ padding: '0.35rem', color: '#0284c7', fontWeight: 600 }}>{Number(row.soldUnits)}</td>
-                        <td style={{ padding: '0.35rem', color: '#475569' }}>{Number(row.returnedGoodUnits)}</td>
-                        <td style={{ padding: '0.35rem', color: '#475569' }}>{Number(row.approvedWasteUnits)}</td>
+                        <td style={{ padding: '0.35rem', color: '#475569' }}>{formatWholeUnits(row.loadedUnits)}</td>
+                        <td style={{ padding: '0.35rem', color: '#0284c7', fontWeight: 600 }}>{formatWholeUnits(row.soldUnits)}</td>
+                        <td style={{ padding: '0.35rem', color: '#475569' }}>{formatWholeUnits(row.returnedGoodUnits)}</td>
+                        <td style={{ padding: '0.35rem', color: '#475569' }}>{formatWholeUnits(row.approvedWasteUnits)}</td>
                         <td style={{ padding: '0.35rem 0.75rem', textAlign: 'right', fontWeight: 700, color: '#0f766e' }}>
-                          {Number(row.physicalDifference)}
+                          {formatWholeUnits(row.physicalDifference)}
                         </td>
                       </tr>
                     ))}

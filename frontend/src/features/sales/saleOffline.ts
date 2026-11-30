@@ -167,6 +167,18 @@ export async function queueSale(
     }
   }
 
+  // Auto-fijar primera coordenada canónica en el cliente local si aún no tenía
+  if (input.location?.latitude != null && input.location?.longitude != null) {
+    try {
+      const existingCust = await db.get('customers', input.customerId);
+      if (existingCust && !existingCust.confirmedLatitude) {
+        existingCust.confirmedLatitude = input.location.latitude;
+        existingCust.confirmedLongitude = input.location.longitude;
+        await db.put('customers', existingCust);
+      }
+    } catch {}
+  }
+
   // Prepara el payload exactamente como lo exige CreateSaleRequest en el servidor
   const outbox: OutboxRecord = {
     clientOperationId,

@@ -7,6 +7,9 @@ import gt.com.aguapura.application.dto.sales.SaleLocationResponse;
 import gt.com.aguapura.application.dto.sales.SaleResponse;
 import gt.com.aguapura.application.services.SalesApplicationService;
 import jakarta.validation.Valid;
+import gt.com.aguapura.application.ports.CompanyConfigurationPersistencePort;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -16,25 +19,50 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/sales")
 public class SalesController {
     private final SalesApplicationService service;
+    private final CompanyConfigurationPersistencePort companyConfiguration;
+
+    @Autowired
+    public SalesController(SalesApplicationService service,
+                           @Autowired(required = false) CompanyConfigurationPersistencePort companyConfiguration) {
+        this.service = service;
+        this.companyConfiguration = companyConfiguration;
+    }
 
     public SalesController(SalesApplicationService service) {
-        this.service = service;
+        this(service, null);
     }
 
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMINISTRADOR','SUPERVISOR','VENDEDOR')")
-    public List<SaleResponse> findAll(@AuthenticationPrincipal Jwt jwt) {
-        return service.findSales(actor(jwt), sellerOnly(jwt));
+    public List<SaleResponse> findAll(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) Integer limit) {
+        if (from == null && to == null && limit == null) {
+            return service.findSales(actor(jwt), sellerOnly(jwt));
+        }
+        ZoneId zone = companyConfiguration != null
+                ? companyConfiguration.find().map(c -> ZoneId.of(c.timezone())).orElse(ZoneId.of("America/Guatemala"))
+                : ZoneId.of("America/Guatemala");
+        Optional<Instant> fromInstant = Optional.ofNullable(from).map(d -> d.atStartOfDay(zone).toInstant());
+        Optional<Instant> toInstant = Optional.ofNullable(to).map(d -> d.plusDays(1).atStartOfDay(zone).toInstant());
+        return service.findSales(actor(jwt), sellerOnly(jwt), fromInstant, toInstant, Optional.ofNullable(limit));
     }
 
     @GetMapping("/{id}/location")

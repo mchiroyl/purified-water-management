@@ -1,7 +1,9 @@
 package gt.com.aguapura.application.dto.returns;
 
+import gt.com.aguapura.application.dto.validation.WholeNumber;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -23,6 +25,6 @@ public record CreateReturnRequest(
         @NotNull Instant reportedAtLocal,
         @NotEmpty @Size(max = 100) @Valid List<Item> items) {
     public record Item(@NotNull UUID presentationId,
-                       @NotNull @DecimalMin(value = "0.0001") BigDecimal presentationQuantity) {
+                       @NotNull @DecimalMin("1") @Digits(integer = 14, fraction = 4) @WholeNumber BigDecimal presentationQuantity) {
     }
 }

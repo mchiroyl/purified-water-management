@@ -32,6 +32,14 @@ export function getAccessToken(): string | null {
   return accessToken;
 }
 
+export async function ensureFreshAccessToken(): Promise<string | null> {
+  try {
+    return await refreshOnce();
+  } catch {
+    return null;
+  }
+}
+
 export function resolveApiUrl(path?: string | null): string {
   if (!path) return '';
   if (/^https?:\/\//i.test(path)) return path;

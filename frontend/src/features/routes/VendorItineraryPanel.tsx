@@ -25,6 +25,7 @@ import { captureCurrentLocation } from '../../services/geolocation';
 import type { GeoLocationSnapshot } from '../../offline/mobileDatabase';
 import type { DailyItineraryRunResponse, DailyItineraryStopResponse } from './types';
 import { VendorItineraryMap } from './VendorItineraryMap';
+import { CustomerHousePhotoModal } from './CustomerHousePhotoModal';
 import { useSyncOptional, getMobileDatabase } from '../../offline/SyncContext';
 
 function normalizeText(text?: string | null): string {
@@ -107,8 +108,26 @@ export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItiner
   const [noPurchaseNote, setNoPurchaseNote] = useState('');
   const [isCapturingGps, setIsCapturingGps] = useState(false);
   const [noPurchaseError, setNoPurchaseError] = useState('');
+  const [photoModalCustomer, setPhotoModalCustomer] = useState<{ id: string; name: string; code: string; housePhotoUrl?: string | null } | null>(null);
+
+  const companyConfigQuery = useQuery({
+    queryKey: ['company-configuration'],
+    queryFn: () => apiRequest<any>('/company-configuration'),
+  });
+  const allowSellerPhoto = companyConfigQuery.data?.allowSellerHousePhotoRegistration ?? false;
 
   // Fetch active daily itinerary
+  const todayGuatemala = useMemo(() => {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Guatemala',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  }, []);
+
+  const isTest = typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test';
+
   const activeItinerary = useQuery({
     queryKey: ['itineraries', 'active', routeId],
     queryFn: async () => {
@@ -123,12 +142,12 @@ export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItiner
         throw err;
       }
     },
-    refetchInterval: (typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test') ? false : 30000,
+    refetchOnWindowFocus: !isTest,
   });
 
   const loadsQuery = useQuery({
     queryKey: ['route-loads'],
-    queryFn: () => apiRequest<any[]>('/loads'),
+    queryFn: () => apiRequest<any[]>('/loads?activeOnly=true'),
     staleTime: 60_000,
   });
 
@@ -160,8 +179,8 @@ export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItiner
   });
 
   const salesTodayQuery = useQuery({
-    queryKey: ['sales'],
-    queryFn: () => apiRequest<any[]>('/sales'),
+    queryKey: ['sales', todayGuatemala],
+    queryFn: () => apiRequest<any[]>(`/sales?from=${todayGuatemala}&to=${todayGuatemala}`),
     staleTime: 30_000,
   });
 
@@ -837,6 +856,67 @@ export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItiner
                           {stop.addressReference}
                         </p>
                       )}
+
+                      {/* Fachada / Foto de casa */}
+                      {(() => {
+                        const targetCust = customersQuery.data?.find((c: any) => c.id === stop.customerId);
+                        const housePhoto = targetCust?.housePhotoUrl;
+                        if (housePhoto) {
+                          return (
+                            <div style={{ marginTop: '0.35rem' }}>
+                              <button
+                                type="button"
+                                onClick={() => setPhotoModalCustomer({ id: stop.customerId, name: stop.customerName, code: stop.customerCode, housePhotoUrl: housePhoto })}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.4rem',
+                                  padding: '0.2rem 0.5rem',
+                                  borderRadius: '6px',
+                                  border: '1px solid #bbf7d0',
+                                  backgroundColor: '#f0fdf4',
+                                  color: '#166534',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                                title="Ver fachada de la casa"
+                              >
+                                <Camera size={13} />
+                                <span>Ver Fachada ✓</span>
+                              </button>
+                            </div>
+                          );
+                        }
+                        if (allowSellerPhoto) {
+                          return (
+                            <div style={{ marginTop: '0.35rem' }}>
+                              <button
+                                type="button"
+                                onClick={() => setPhotoModalCustomer({ id: stop.customerId, name: stop.customerName, code: stop.customerCode, housePhotoUrl: null })}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.4rem',
+                                  padding: '0.2rem 0.5rem',
+                                  borderRadius: '6px',
+                                  border: '1px dashed #0284c7',
+                                  backgroundColor: '#f0f9ff',
+                                  color: '#0284c7',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                                title="Tomar foto de fachada de la casa"
+                              >
+                                <Camera size={13} />
+                                <span>📸 Registrar Fachada</span>
+                              </button>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   </div>
 
@@ -1417,6 +1497,22 @@ export function VendorItineraryPanel({ routeId, isSeller = false }: VendorItiner
             </form>
           </div>
         </div>
+      )}
+
+      {/* Modal de Fotografía de Fachada */}
+      {photoModalCustomer && (
+        <CustomerHousePhotoModal
+          customerId={photoModalCustomer.id}
+          customerName={photoModalCustomer.name}
+          customerCode={photoModalCustomer.code}
+          currentPhotoUrl={photoModalCustomer.housePhotoUrl}
+          canCapture={allowSellerPhoto}
+          isAdmin={false}
+          onClose={() => setPhotoModalCustomer(null)}
+          onSuccess={() => {
+            void customersQuery.refetch();
+          }}
+        />
       )}
     </div>
   );

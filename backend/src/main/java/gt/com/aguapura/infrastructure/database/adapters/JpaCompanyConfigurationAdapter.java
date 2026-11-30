@@ -26,7 +26,7 @@ public class JpaCompanyConfigurationAdapter implements CompanyConfigurationPersi
         var entity = repository.findBySingletonKeyTrue().orElseGet(CompanyConfigurationJpaEntity::create);
         entity.update(data.commercialName(), data.legalName(), data.taxId(), data.address(), data.phone(),
                 data.whatsapp(), data.email(), data.currencyCode(), data.timezone(), data.receiptPrefix(),
-                data.nextReceiptNumber(), data.documentLegend());
+                data.nextReceiptNumber(), data.documentLegend(), data.allowSellerHousePhotoRegistration());
         return toData(repository.save(entity));
     }
 
@@ -34,6 +34,6 @@ public class JpaCompanyConfigurationAdapter implements CompanyConfigurationPersi
         return new CompanyData(entity.getId(), entity.getCommercialName(), entity.getLegalName(), entity.getTaxId(),
                 entity.getAddress(), entity.getPhone(), entity.getWhatsapp(), entity.getEmail(), entity.getCurrencyCode(),
                 entity.getTimezone(), entity.getReceiptPrefix(), entity.getNextReceiptNumber(), entity.getLogoFileId(),
-                entity.getDocumentLegend(), entity.getVersion());
+                entity.getDocumentLegend(), entity.getVersion(), entity.isAllowSellerHousePhotoRegistration());
     }
 }

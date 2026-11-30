@@ -55,6 +55,31 @@ public class JdbcItineraryAdapter implements ItineraryPort {
     }
 
     @Override
+    public void ensureCustomerFirstConfirmedLocation(UUID customerId, UUID saleId, BigDecimal latitude,
+                                                     BigDecimal longitude, BigDecimal accuracyMeters, UUID actorId) {
+        if (latitude == null || longitude == null || customerId == null) return;
+        jdbc.sql("""
+                INSERT INTO customer_confirmed_location (
+                    customer_id, latitude, longitude, accuracy_meters,
+                    source_type, source_reference_id, confirmed_by, confirmed_at, notes, status
+                )
+                SELECT :customerId, CAST(:lat AS numeric), CAST(:lon AS numeric), CAST(:acc AS numeric),
+                       'SALE', CAST(:saleId AS uuid), :actorId, now(), 'Primera coordenada canónica por venta en ruta', 'ACTIVE'
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM customer_confirmed_location
+                    WHERE customer_id = :customerId AND status = 'ACTIVE'
+                )
+                """)
+                .param("customerId", customerId)
+                .param("lat", latitude)
+                .param("lon", longitude)
+                .param("acc", accuracyMeters)
+                .param("saleId", saleId)
+                .param("actorId", actorId)
+                .update();
+    }
+
+    @Override
     public Optional<ConfirmedLocationView> findCustomerConfirmedLocation(UUID customerId) {
         return jdbc.sql("""
                 SELECT id, customer_id, latitude, longitude, accuracy_meters,

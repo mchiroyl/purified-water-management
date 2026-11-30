@@ -33,8 +33,18 @@ public record RoutePackageResponse(
             String timezone,
             String receiptPrefix,
             int serverVersion,
-            String cachedAt
-    ) {}
+            String cachedAt,
+            boolean allowSellerHousePhotoRegistration
+    ) {
+        public CompanyConfigurationSnapshot(
+                String id, String commercialName, String legalName, String taxId, Map<String, String> contact,
+                String logoCacheKey, String currencyCode, String timezone, String receiptPrefix, int serverVersion,
+                String cachedAt
+        ) {
+            this(id, commercialName, legalName, taxId, contact, logoCacheKey, currencyCode, timezone,
+                    receiptPrefix, serverVersion, cachedAt, false);
+        }
+    }
 
     public record RoutePackageSnapshot(
             String routeRunId,
@@ -63,8 +73,20 @@ public record RoutePackageResponse(
             String whatsapp,
             String confirmedLatitude,
             String confirmedLongitude,
-            String cachedAt
-    ) {}
+            String cachedAt,
+            String housePhotoUrl
+    ) {
+        public CustomerSnapshot(
+                String id, String routeRunId, String code, String name, String normalizedPhone,
+                String customerType, String status, boolean creditAllowed, String creditAvailable,
+                String addressReference, String phone, String whatsapp, String confirmedLatitude,
+                String confirmedLongitude, String cachedAt
+        ) {
+            this(id, routeRunId, code, name, normalizedPhone, customerType, status, creditAllowed,
+                    creditAvailable, addressReference, phone, whatsapp, confirmedLatitude, confirmedLongitude,
+                    cachedAt, null);
+        }
+    }
 
     public record ProductSnapshot(
             String id,

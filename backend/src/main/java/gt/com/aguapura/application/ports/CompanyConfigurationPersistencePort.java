@@ -9,6 +9,13 @@ public interface CompanyConfigurationPersistencePort {
 
     record CompanyData(UUID id, String commercialName, String legalName, String taxId, String address,
                        String phone, String whatsapp, String email, String currencyCode, String timezone,
-                       String receiptPrefix, long nextReceiptNumber, UUID logoFileId, String documentLegend, long version) {
+                       String receiptPrefix, long nextReceiptNumber, UUID logoFileId, String documentLegend, long version,
+                       boolean allowSellerHousePhotoRegistration) {
+        public CompanyData(UUID id, String commercialName, String legalName, String taxId, String address,
+                           String phone, String whatsapp, String email, String currencyCode, String timezone,
+                           String receiptPrefix, long nextReceiptNumber, UUID logoFileId, String documentLegend, long version) {
+            this(id, commercialName, legalName, taxId, address, phone, whatsapp, email, currencyCode, timezone,
+                    receiptPrefix, nextReceiptNumber, logoFileId, documentLegend, version, false);
+        }
     }
 }

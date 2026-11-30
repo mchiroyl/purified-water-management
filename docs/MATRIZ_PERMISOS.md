@@ -44,6 +44,10 @@ Leyenda: **Sí** permitido; **No** prohibido; **Cond.** permitido con condición
 | Registrar abono de crédito (efectivo/transferencia) | Sí | No | Sí | No | Aplica a clientes con crédito; genera comprobante. |
 | Verificar transferencia de abono | Sí | No | No | Cond. | Segregación obligatoria: nunca quien registró el abono. |
 | Consultar estado de cuenta y cartera | Sí | No | Cond. | Sí | Vendedor solo saldo actual; oficina estado completo. |
+| Activar/Desactivar permiso temporal de fotos de fachada | Sí | No | No | No | Interruptor empresarial general en Configuración de Empresa. |
+| Registrar / Capturar foto de fachada de cliente | Sí | No | Cond. | Cond. | Vendedor solo cuando el switch temporal está habilitado; no modifica datos del cliente. |
+| Eliminar foto de fachada de cliente | Sí | No | No | No | Exclusivo del Administrador. |
+| Visualizar foto de fachada de cliente | Sí | Sí | Sí | Sí | Disponible en listados de clientes y panel de itinerario en ruta. |
 
 ## Rol Especializado: Administrador de Créditos (`ADMINISTRADOR_CREDITO`)
 

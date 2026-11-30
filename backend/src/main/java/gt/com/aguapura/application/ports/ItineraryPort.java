@@ -12,6 +12,9 @@ public interface ItineraryPort {
     // ── Ubicación confirmada de cliente ──────────────────────────────────────────
     void saveCustomerConfirmedLocation(ConfirmedLocationView location);
 
+    void ensureCustomerFirstConfirmedLocation(UUID customerId, UUID saleId, BigDecimal latitude,
+                                             BigDecimal longitude, BigDecimal accuracyMeters, UUID actorId);
+
     Optional<ConfirmedLocationView> findCustomerConfirmedLocation(UUID customerId);
 
     List<CustomerHistoricalPointView> findCustomerHistoricalPoints(UUID customerId);

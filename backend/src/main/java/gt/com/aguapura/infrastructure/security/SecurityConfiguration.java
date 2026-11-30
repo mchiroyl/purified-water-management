@@ -1,6 +1,7 @@
 package gt.com.aguapura.infrastructure.security;
 
 import gt.com.aguapura.infrastructure.configuration.SecurityProperties;
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -28,6 +29,7 @@ public class SecurityConfiguration {
                 .cors(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/auth/device-reenrollment/request", "/api/auth/device-reenrollment/*/complete").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/device-reenrollment/*/status").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/connectivity", "/actuator/health/**").permitAll()
@@ -58,9 +60,10 @@ public class SecurityConfiguration {
         configuration.setAllowedOrigins(properties.allowedOrigins());
         configuration.setAllowedMethods(java.util.List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(java.util.List.of(
-                "Authorization", "Content-Type", "X-Correlation-Id", "Cache-Control", "Pragma", "Accept", "X-Requested-With", "Origin"
+                "Authorization", "Content-Type", "X-Correlation-Id", "Cache-Control", "Pragma", "Accept",
+                "X-Requested-With", "Origin", "Last-Event-ID", "If-None-Match"
         ));
-        configuration.setExposedHeaders(java.util.List.of("X-Correlation-Id"));
+        configuration.setExposedHeaders(java.util.List.of("X-Correlation-Id", "ETag"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
         var source = new UrlBasedCorsConfigurationSource();

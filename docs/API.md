@@ -119,6 +119,9 @@ Los importes y cantidades se envían como decimal exacto cuando el DTO lo define
 | GET | `/customers/provisional-reviews` | cola de revisión |
 | POST | `/customers/{id}/registration-decision` | aprobar/rechazar/fusionar |
 | POST | `/customers/{id}/route-assignment` | asignar cliente a ruta |
+| POST | `/customers/{id}/house-photo` | subir foto de fachada (multipart WebP/JPG/PNG con GPS) |
+| GET | `/customers/{id}/house-photo` | descargar foto de fachada (binario cacheable 7 días) |
+| DELETE | `/customers/{id}/house-photo` | eliminar foto de fachada (exclusivo Administrador) |
 | GET/POST | `/inventory/locations` | ubicaciones y saldos |
 | POST | `/inventory/adjustments` | ajuste autorizado |
 | GET | `/inventory/locations/{id}/movements` | libro de movimientos |

@@ -10,7 +10,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -63,7 +66,36 @@ public class JdbcInventoryAdapter implements InventoryPort {
                 """ : "";
         var statement = jdbc.sql(locationSelect() + filter + " ORDER BY il.name,il.code");
         if (sellerUserId.isPresent()) statement = statement.param("sellerUserId", sellerUserId.get());
-        return statement.query((rs, row) -> locationRow(rs)).list().stream().map(this::withBalances).toList();
+        List<LocationView> locations = statement.query((rs, row) -> locationRow(rs)).list();
+        if (locations.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> locationIds = locations.stream().map(LocationView::id).toList();
+        Map<UUID, List<BalanceView>> balancesByLocation = fetchBalancesBatch(locationIds);
+        return locations.stream().map(loc -> new LocationView(
+                loc.id(), loc.code(), loc.name(), loc.locationType(),
+                loc.routeId(), loc.routeCode(), loc.routeName(), loc.active(),
+                loc.createdAt(), balancesByLocation.getOrDefault(loc.id(), List.of())
+        )).toList();
+    }
+
+    private Map<UUID, List<BalanceView>> fetchBalancesBatch(List<UUID> locationIds) {
+        if (locationIds.isEmpty()) return Map.of();
+        var rows = jdbc.sql("""
+                SELECT ib.location_id,ib.product_id,p.code product_code,p.name product_name,u.code base_unit_code,
+                       ib.quantity_base_units,ib.version,ib.updated_at
+                FROM inventory_balance ib JOIN product p ON p.id=ib.product_id
+                JOIN unit_of_measure u ON u.id=p.base_unit_id
+                WHERE ib.location_id IN (:ids) ORDER BY p.name,p.code
+                """).param("ids", locationIds).query((rs, row) -> Map.entry(
+                rs.getObject("location_id", UUID.class),
+                balanceRow(rs)
+        )).list();
+        Map<UUID, List<BalanceView>> map = new HashMap<>();
+        for (var entry : rows) {
+            map.computeIfAbsent(entry.getKey(), k -> new ArrayList<>()).add(entry.getValue());
+        }
+        return map;
     }
 
     @Override

@@ -3,6 +3,7 @@ import { PageHeader } from '../../app/PageHeader';
 import { useMemo, useState, type FormEvent } from 'react';
 import { apiRequest } from '../../services/apiClient';
 import { queueWaste } from './wasteOffline';
+import { formatWholeUnits, toWholeInt } from '../../utils/formatUnits';
 
 type Route = { id: string; code: string; name: string; status: string; sellerId?: string; sellerName?: string };
 type Presentation = { id: string; code: string; name: string; conversionFactor: number; active: boolean };
@@ -82,10 +83,10 @@ export function WastePage({ canReport, canReview, canManageCatalog, deviceId }: 
       <div className="form-grid compact-grid">
         <label>Ruta<select required value={routeId} onChange={event => setRouteId(event.target.value)}><option value="">Seleccionar</option>{routes.data?.filter(route => route.status === 'ACTIVE').map(route => <option key={route.id} value={route.id}>{route.code} · {route.name}</option>)}</select></label>
         <label>Tipo de merma<select required value={wasteTypeId} onChange={event => setWasteTypeId(event.target.value)}><option value="">Seleccionar</option>{types.data?.filter(type => type.active).map(type => <option key={type.id} value={type.id}>{type.name} · evidencia {type.evidencePolicy === 'REQUIRED' ? 'requerida' : type.evidencePolicy === 'RECOMMENDED' ? 'recomendada' : 'no requerida'}</option>)}</select></label>
-        <label>Presentación<select required value={presentationId} onChange={event => setPresentationId(event.target.value)}><option value="">Seleccionar</option>{presentations.map(item => <option key={item.id} value={item.id}>{item.product.name} · {item.name} · {Number(item.conversionFactor)} unidades</option>)}</select></label>
-        <label>Presentaciones afectadas<input required type="number" min="0.0001" step="0.0001" value={presentationQuantity} onChange={event => setPresentationQuantity(Number(event.target.value))} /></label>
-        <label>Unidades dañadas<input required type="number" min="0.0001" step="0.0001" value={reportedDamagedUnits} onChange={event => setReportedDamagedUnits(Number(event.target.value))} /></label>
-        <label>Unidades recuperables<input required type="number" min="0" step="0.0001" value={recoverableUnits} onChange={event => setRecoverableUnits(Number(event.target.value))} /></label>
+        <label>Presentación<select required value={presentationId} onChange={event => setPresentationId(event.target.value)}><option value="">Seleccionar</option>{presentations.map(item => <option key={item.id} value={item.id}>{item.product.name} · {item.name} · {formatWholeUnits(item.conversionFactor)} unidades</option>)}</select></label>
+        <label>Presentaciones afectadas<input required type="number" min="1" step="1" inputMode="numeric" value={presentationQuantity} onChange={event => setPresentationQuantity(toWholeInt(event.target.value))} /></label>
+        <label>Unidades dañadas<input required type="number" min="1" step="1" inputMode="numeric" value={reportedDamagedUnits} onChange={event => setReportedDamagedUnits(toWholeInt(event.target.value))} /></label>
+        <label>Unidades recuperables<input required type="number" min="0" step="1" inputMode="numeric" value={recoverableUnits} onChange={event => setRecoverableUnits(toWholeInt(event.target.value))} /></label>
         <label className="full-width">Motivo<textarea required value={reason} onChange={event => setReason(event.target.value)} /></label>
         <label className="full-width">Fotografía {selectedType?.evidencePolicy === 'REQUIRED' ? '(requerida)' : '(opcional)'}<input required={selectedType?.evidencePolicy === 'REQUIRED'} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
       </div>
@@ -100,15 +101,15 @@ export function WastePage({ canReport, canReview, canManageCatalog, deviceId }: 
         <label>Código<input required value={catalog.code} onChange={event => setCatalog(current => ({ ...current, code: event.target.value }))} /></label>
         <label>Nombre<input required value={catalog.name} onChange={event => setCatalog(current => ({ ...current, name: event.target.value }))} /></label>
         <label>Evidencia<select value={catalog.evidencePolicy} onChange={event => setCatalog(current => ({ ...current, evidencePolicy: event.target.value }))}><option value="REQUIRED">Requerida</option><option value="RECOMMENDED">Recomendada</option><option value="NONE">No requerida</option></select></label>
-        <label>Límite bodega<input type="number" min="0" step="0.0001" value={catalog.warehouseApprovalLimitBaseUnits} onChange={event => setCatalog(current => ({ ...current, warehouseApprovalLimitBaseUnits: event.target.value }))} /></label>
-        <label>Límite supervisor<input type="number" min="0" step="0.0001" value={catalog.supervisorApprovalLimitBaseUnits} onChange={event => setCatalog(current => ({ ...current, supervisorApprovalLimitBaseUnits: event.target.value }))} /></label>
-        <label>Alerta por reportes diarios<input type="number" min="1" value={catalog.dailyAlertThreshold} onChange={event => setCatalog(current => ({ ...current, dailyAlertThreshold: event.target.value }))} /></label>
+        <label>Límite bodega<input type="number" min="0" step="1" inputMode="numeric" value={catalog.warehouseApprovalLimitBaseUnits} onChange={event => setCatalog(current => ({ ...current, warehouseApprovalLimitBaseUnits: event.target.value === '' ? '' : String(toWholeInt(event.target.value)) }))} /></label>
+        <label>Límite supervisor<input type="number" min="0" step="1" inputMode="numeric" value={catalog.supervisorApprovalLimitBaseUnits} onChange={event => setCatalog(current => ({ ...current, supervisorApprovalLimitBaseUnits: event.target.value === '' ? '' : String(toWholeInt(event.target.value)) }))} /></label>
+        <label>Alerta por reportes diarios<input type="number" min="1" step="1" inputMode="numeric" value={catalog.dailyAlertThreshold} onChange={event => setCatalog(current => ({ ...current, dailyAlertThreshold: event.target.value }))} /></label>
       </div><button className="primary" disabled={saveType.isPending}>Guardar tipo</button>
     </form>}
 
     {canReview && <section className="section-panel">
       <div className="section-heading"><h2>Indicadores para investigación</h2><span>{indicators.data?.reduce((sum, item) => sum + Number(item.openAlerts), 0) ?? 0} alertas abiertas</span></div>
-      <div className="data-list">{indicators.data?.map(item => <div className="data-row" key={`${item.sellerId}:${item.routeId}:${item.productId}`}><span>{item.sellerName} · {item.routeName} · {item.productName}</span><strong>{item.reportCount} reportes · {Number(item.reportedBaseUnits)} unidades</strong></div>)}</div>
+      <div className="data-list">{indicators.data?.map(item => <div className="data-row" key={`${item.sellerId}:${item.routeId}:${item.productId}`}><span>{item.sellerName} · {item.routeName} · {item.productName}</span><strong>{item.reportCount} reportes · {formatWholeUnits(item.reportedBaseUnits)} unidades</strong></div>)}</div>
     </section>}
 
     <section className="section-panel">
@@ -117,11 +118,11 @@ export function WastePage({ canReport, canReview, canManageCatalog, deviceId }: 
       <div className="sales-grid">{wastes.data?.map(waste => <article className="panel sale-card" key={waste.id}>
         <div className="section-heading"><div><strong>{waste.routeCode} · {waste.routeName}</strong><span>{waste.sellerName}</span></div><span className="status-pill">{statusLabel[waste.status] ?? waste.status}</span></div>
         <p>{waste.reason}</p>
-        {waste.items.map(item => <div className="data-row" key={item.id}><span>{item.productName} · {item.presentationName} · {item.wasteTypeName}</span><strong>Dañadas {Number(item.reportedBaseUnits)} · recuperables {Number(item.recoverableBaseUnits)}</strong></div>)}
-        <p className="status-note">Aprobadas: {Number(waste.approvedBaseUnits)} · Diferencia pendiente: {Number(waste.pendingDifferenceBaseUnits)}</p>
+        {waste.items.map(item => <div className="data-row" key={item.id}><span>{item.productName} · {item.presentationName} · {item.wasteTypeName}</span><strong>Dañadas {formatWholeUnits(item.reportedBaseUnits)} · recuperables {formatWholeUnits(item.recoverableBaseUnits)}</strong></div>)}
+        <p className="status-note">Aprobadas: {formatWholeUnits(waste.approvedBaseUnits)} · Diferencia pendiente: {formatWholeUnits(waste.pendingDifferenceBaseUnits)}</p>
         {waste.requiredRole && <p className="status-note">Segunda aprobación requerida: {waste.requiredRole}</p>}
         {canReview && ['PENDING_REVIEW', 'PENDING_SECOND_APPROVAL'].includes(waste.status) && <div className="review-box">
-          {waste.items.map(item => <label key={item.id}>Aprobar unidades de {item.productName}<input type="number" min="0" max={item.reportedBaseUnits} step="0.0001" value={approved[item.id] ?? String(item.reportedBaseUnits)} onChange={event => setApproved(current => ({ ...current, [item.id]: event.target.value }))} /></label>)}
+          {waste.items.map(item => <label key={item.id}>Aprobar unidades de {item.productName}<input type="number" min="0" max={Math.round(Number(item.reportedBaseUnits))} step="1" inputMode="numeric" value={approved[item.id] ?? String(Math.round(Number(item.reportedBaseUnits)))} onChange={event => setApproved(current => ({ ...current, [item.id]: event.target.value === '' ? '' : String(toWholeInt(event.target.value)) }))} /></label>)}
           <label>Notas<input value={reviewNotes[waste.id] ?? ''} onChange={event => setReviewNotes(current => ({ ...current, [waste.id]: event.target.value }))} /></label>
           <div className="form-actions"><button className="secondary" onClick={() => review.mutate({ waste, decision: 'REJECT' })}>Rechazar</button><button className="primary" onClick={() => review.mutate({ waste, decision: 'APPROVE' })}>Aprobar cantidades</button></div>
         </div>}
