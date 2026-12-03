@@ -12,7 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('SettlementPage', () => {
   it('muestra por separado conciliación física, efectivo y bloqueo offline', async () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
-      const path = String(input);
+      const path = String(input).split('?')[0];
       const body = path.endsWith('/loads') ? [{ id: 'load-1', loadNumber: '1', routeCode: 'R-01',
         routeName: 'Centro', status: 'STARTED', items: [], corrections: [] }] : path.endsWith('/settlements') ? [{
         id: 'settlement-1', routeLoadId: 'load-1', loadNumber: 1, routeCode: 'R-01', routeName: 'Centro',
@@ -40,7 +40,7 @@ describe('SettlementPage', () => {
 
   it('muestra el desglose de productos vendidos por precio y subtotales', async () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
-      const path = String(input);
+      const path = String(input).split('?')[0];
       const body = path.endsWith('/loads') ? [] : path.endsWith('/settlements') ? [{
         id: 'settlement-2', routeLoadId: 'load-2', loadNumber: 2, routeCode: 'R-02', routeName: 'Sur',
         sellerName: 'Carlos', loadStatus: 'STARTED', status: 'BALANCED', salesTotal: 150,

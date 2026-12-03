@@ -236,32 +236,36 @@ export function setLocalCache<T>(path: string, data: T): void {
   }
 }
 
+const PRELOAD_MIN_INTERVAL_MS = 10 * 60 * 1000;
+let lastPreloadAt = 0;
+let lastPreloadKey = '';
+
+export function resetOfflinePreloadThrottle(): void {
+  lastPreloadAt = 0;
+  lastPreloadKey = '';
+}
+
 export async function preloadOfflineCatalogs(roles: string[] = []): Promise<void> {
   if (typeof window === 'undefined' || !navigator.onLine || isOfflineOverride?.()) return;
+  const roleKey = [...roles].sort().join(',');
+  const now = Date.now();
+  if (lastPreloadKey === roleKey && now - lastPreloadAt < PRELOAD_MIN_INTERVAL_MS) {
+    return;
+  }
+  lastPreloadAt = now;
+  lastPreloadKey = roleKey;
+
+  // Solo catálogos ligeros de referencia; historiales (/sales, /settlements, /audit) se cargan bajo demanda con filtro de fecha.
   const common = [
     '/company-configuration',
     '/routes',
     '/products',
     '/pricing/lists',
-    '/dashboard',
     '/inventory/locations',
-    '/sales',
-    '/settlements',
-    '/loads',
-    '/customers',
-    '/itineraries/my-active',
+    '/loads?activeOnly=true',
     '/wastes/types',
   ];
-  const roleSpecific: string[] = [];
-  if (roles.includes('ADMINISTRADOR') || roles.includes('SUPERVISOR')) {
-    roleSpecific.push('/users', '/devices', '/credit/customers', '/returns', '/wastes', '/wastes/indicators', '/audit');
-  } else if (roles.includes('BODEGA')) {
-    roleSpecific.push('/returns', '/wastes');
-  } else if (roles.includes('VENDEDOR')) {
-    roleSpecific.push('/waste/reasons', '/returns');
-  }
-  const allEndpoints = Array.from(new Set([...common, ...roleSpecific]));
-  await Promise.allSettled(allEndpoints.map(ep => apiRequest(ep)));
+  await Promise.allSettled(common.map(ep => apiRequest(ep)));
 }
 
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

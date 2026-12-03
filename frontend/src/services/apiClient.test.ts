@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, resolveApiUrl, setAccessToken } from './apiClient';
+import {
+  apiRequest,
+  preloadOfflineCatalogs,
+  resetOfflinePreloadThrottle,
+  resolveApiUrl,
+  setAccessToken,
+} from './apiClient';
 
 describe('apiClient', () => {
   beforeEach(() => {
     setAccessToken('expired-token');
     localStorage.clear();
+    resetOfflinePreloadThrottle();
   });
   afterEach(() => {
     setAccessToken(null);
@@ -205,5 +212,25 @@ describe('apiClient', () => {
     expect(offlineResult).toEqual(mockRoutes);
 
     registerOfflineCheck(() => false);
+  });
+
+  it('precarga solo catálogos ligeros sin historiales completos y aplica throttle entre llamadas', async () => {
+    const requestedUrls: string[] = [];
+    const fetcher = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    await preloadOfflineCatalogs(['ADMINISTRADOR']);
+
+    expect(requestedUrls.some(u => u.endsWith('/company-configuration'))).toBe(true);
+    expect(requestedUrls.some(u => u.endsWith('/loads?activeOnly=true'))).toBe(true);
+    expect(requestedUrls.some(u => u.includes('/sales') || u.includes('/settlements') || u.includes('/audit'))).toBe(false);
+    expect(requestedUrls.some(u => u.endsWith('/loads'))).toBe(false);
+
+    const firstCount = fetcher.mock.calls.length;
+    await preloadOfflineCatalogs(['ADMINISTRADOR']);
+    expect(fetcher).toHaveBeenCalledTimes(firstCount);
   });
 });

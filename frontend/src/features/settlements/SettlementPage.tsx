@@ -3,6 +3,7 @@ import { useState, useMemo } from 'react';
 import { PageHeader } from '../../app/PageHeader';
 import { useSync } from '../../offline/SyncContext';
 import { apiRequest } from '../../services/apiClient';
+import { daysAgoLocalDate } from '../../utils/dateInput';
 import { formatWholeUnits } from '../../utils/formatUnits';
 
 type RouteLoad = { id: string; loadNumber: string; routeCode: string; routeName: string; status: string };
@@ -139,8 +140,15 @@ export function SettlementPage({ canClose, canReceiveCash }: { canClose: boolean
   const client = useQueryClient();
   const { operations, syncNow } = useSync();
   const pendingLocalOperations = operations.filter(item => item.status !== 'SYNCED').length;
-  const loads = useQuery({ queryKey: ['route-loads'], queryFn: () => apiRequest<RouteLoad[]>('/loads') });
-  const settlements = useQuery({ queryKey: ['settlements'], queryFn: () => apiRequest<Settlement[]>('/settlements') });
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const loads = useQuery({
+    queryKey: ['route-loads', showAllHistory ? 'all' : 'recent-30d'],
+    queryFn: () => apiRequest<RouteLoad[]>(showAllHistory ? '/loads' : `/loads?from=${daysAgoLocalDate(30)}`),
+  });
+  const settlements = useQuery({
+    queryKey: ['settlements', showAllHistory ? 'all' : 'recent-30d'],
+    queryFn: () => apiRequest<Settlement[]>(showAllHistory ? '/settlements' : `/settlements?from=${daysAgoLocalDate(30)}`),
+  });
 
   const [cash, setCash] = useState<Record<string, string>>({});
   const [cashNotes, setCashNotes] = useState<Record<string, string>>({});
@@ -523,7 +531,15 @@ export function SettlementPage({ canClose, canReceiveCash }: { canClose: boolean
           <h2 style={{ margin: 0, display: 'inline-block', marginRight: '0.5rem' }}>Conciliaciones</h2>
           <span>{sortedSettlements.length}</span>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={showAllHistory ? 'primary' : 'secondary'}
+            style={{ fontSize: '0.82rem', padding: '0.35rem 0.75rem' }}
+            onClick={() => setShowAllHistory(prev => !prev)}
+          >
+            {showAllHistory ? 'Mostrar últimos 30 días' : 'Ver historial completo'}
+          </button>
           <button
             type="button"
             className="secondary"

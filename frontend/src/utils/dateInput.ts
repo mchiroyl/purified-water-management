@@ -4,6 +4,16 @@ function pad(value: number): string {
   return String(value).padStart(2, '0');
 }
 
+export function daysAgoLocalDate(days: number, timeZone = 'America/Guatemala'): string {
+  const target = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(target);
+}
+
 export function currentMonthDateBounds(): { min: string; max: string } {
   const now = new Date();
   const year = now.getFullYear();

@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../app/PageHeader';
 import { apiRequest } from '../../services/apiClient';
+import { daysAgoLocalDate } from '../../utils/dateInput';
 import type { Customer, Route } from '../routes/types';
 import { fetchAndDownloadCreditVoucher, fetchAndShareCreditVoucher } from './creditVoucherSharing';
 import type {
@@ -70,8 +71,8 @@ export function CreditPage({ canRecord = true, canVerify = false, currentUserId,
   };
 
   const sales = useQuery({
-    queryKey: ['sales'],
-    queryFn: () => apiRequest<CreditSale[]>('/sales'),
+    queryKey: ['sales', 'recent-90d'],
+    queryFn: () => apiRequest<CreditSale[]>(`/sales?from=${daysAgoLocalDate(90)}&limit=500`),
     enabled: isAdmin,
   });
 

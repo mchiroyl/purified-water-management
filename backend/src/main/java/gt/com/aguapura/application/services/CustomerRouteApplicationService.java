@@ -9,16 +9,27 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class CustomerRouteApplicationService {
+    private static final int HOUSE_PHOTO_CACHE_MAX_ENTRIES = 120;
     private final CustomerRoutePort persistence;
     private final gt.com.aguapura.application.ports.RouteTrackingPort tracking;
+    private final Map<UUID, CustomerRoutePort.HousePhotoFile> housePhotoCache =
+            Collections.synchronizedMap(new LinkedHashMap<>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<UUID, CustomerRoutePort.HousePhotoFile> eldest) {
+                    return size() > HOUSE_PHOTO_CACHE_MAX_ENTRIES;
+                }
+            });
 
     public CustomerRouteApplicationService(CustomerRoutePort persistence, gt.com.aguapura.application.ports.RouteTrackingPort tracking) {
         this.persistence = persistence;
@@ -191,19 +202,36 @@ public class CustomerRouteApplicationService {
         }
         String safeName = originalName == null ? "house_photo.jpg" : originalName.replaceAll("[^A-Za-z0-9._-]", "_");
         persistence.saveHousePhoto(customerId, safeName, detected, content, actorId);
+        housePhotoCache.remove(customerId);
         return findCustomerById(customerId, actorId);
     }
 
     @Transactional
     public CustomerResponse deleteHousePhoto(UUID customerId, UUID actorId) {
         persistence.deleteHousePhoto(customerId, actorId);
+        housePhotoCache.remove(customerId);
         return findCustomerById(customerId, actorId);
     }
 
     @Transactional(readOnly = true)
+    public Optional<CustomerRoutePort.HousePhotoMeta> findHousePhotoMeta(UUID customerId) {
+        var cached = housePhotoCache.get(customerId);
+        if (cached != null) {
+            return Optional.of(new CustomerRoutePort.HousePhotoMeta(cached.fileId(), cached.sha256()));
+        }
+        return persistence.findHousePhotoMeta(customerId);
+    }
+
+    @Transactional(readOnly = true)
     public CustomerRoutePort.HousePhotoFile getHousePhoto(UUID customerId) {
-        return persistence.findHousePhoto(customerId).orElseThrow(() -> new BusinessException("CUSTOMER_PHOTO_NOT_FOUND",
+        var cached = housePhotoCache.get(customerId);
+        if (cached != null) {
+            return cached;
+        }
+        var loaded = persistence.findHousePhoto(customerId).orElseThrow(() -> new BusinessException("CUSTOMER_PHOTO_NOT_FOUND",
                 "El cliente no tiene una fotografía de fachada registrada.", ErrorCategory.NOT_FOUND));
+        housePhotoCache.put(customerId, loaded);
+        return loaded;
     }
 
     public CustomerResponse findCustomerById(UUID customerId, UUID actorId) {

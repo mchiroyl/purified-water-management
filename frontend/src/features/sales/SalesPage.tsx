@@ -55,6 +55,7 @@ import type { JugBalanceResponse } from '../jugs/types';
 import type { CreditBalanceResponse, CreditPaymentMethod, CreditPaymentResponse } from '../credit/types';
 import { fetchAndDownloadCreditVoucher, fetchAndShareCreditVoucher, shareCreditVoucherFile } from '../credit/creditVoucherSharing';
 import type { DailyItineraryRunResponse, DailyItineraryStopResponse } from '../routes/types';
+import { daysAgoLocalDate } from '../../utils/dateInput';
 import { formatWholeUnits, toWholeInt } from '../../utils/formatUnits';
 
 type Route = { id: string; code: string; name: string; status: string };
@@ -745,7 +746,20 @@ export function SalesPage({
   }, [warehouseLocations, warehouseLocationId]);
   const effectiveDeviceId = deviceId ?? session?.user?.deviceId ?? 'browser-device';
   const effectiveSellerId = sellerId ?? session?.user?.id ?? '';
-  const sales = useQuery({ queryKey: ['sales'], queryFn: () => apiRequest<Sale[]>('/sales'), staleTime: 60_000 });
+  const [salesRange, setSalesRange] = useState<'today' | '7d' | '30d' | 'all'>('7d');
+  const salesEndpoint = useMemo(() => {
+    const today = daysAgoLocalDate(0);
+    if (salesRange === 'today') return `/sales?from=${today}&to=${today}`;
+    if (salesRange === '7d') return `/sales?from=${daysAgoLocalDate(7)}&to=${today}`;
+    if (salesRange === '30d') return `/sales?from=${daysAgoLocalDate(30)}&to=${today}`;
+    return '/sales?limit=1000';
+  }, [salesRange]);
+  const sales = useQuery({
+    queryKey: ['sales', salesRange],
+    queryFn: () => apiRequest<Sale[]>(salesEndpoint),
+    enabled: currentView === 'list',
+    staleTime: 60_000,
+  });
   const localSalesQuery = useQuery({
     queryKey: ['localSales', snapshot.state],
     queryFn: async () => {
@@ -871,10 +885,11 @@ export function SalesPage({
   });
 
   const loads = useQuery({
-    queryKey: ['route-loads'],
+    queryKey: ['route-loads', isRetroactive ? 'recent-30d' : 'active'],
     queryFn: async () => {
       try {
-        return await apiRequest<RouteLoad[]>('/loads');
+        const endpoint = isRetroactive ? `/loads?from=${daysAgoLocalDate(30)}` : '/loads?activeOnly=true';
+        return await apiRequest<RouteLoad[]>(endpoint);
       } catch (err) {
         try {
           const db = await openMobileDatabase();
@@ -3084,6 +3099,22 @@ export function SalesPage({
             />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {([
+              { id: 'today', label: 'Hoy' },
+              { id: '7d', label: '7 días' },
+              { id: '30d', label: '30 días' },
+              { id: 'all', label: 'Todo' },
+            ] as const).map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                className={salesRange === opt.id ? 'primary' : 'secondary'}
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.65rem' }}
+                onClick={() => setSalesRange(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
             {salesSearch && (
               <button 
                 type="button" 

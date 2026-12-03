@@ -45,7 +45,7 @@ describe('SalesPage', () => {
 
   it('muestra el número, precios y total calculados por el servidor', async () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
-      const path = input.toString();
+      const path = input.toString().split('?')[0];
       if (path.endsWith('/sales/sale-1/receipt')) {
         return Promise.resolve(new Response('%PDF receipt', {
           status: 200, headers: { 'Content-Type': 'application/pdf', 'X-Document-Type': 'INTERNAL_RECEIPT' }
@@ -582,5 +582,20 @@ describe('SalesPage', () => {
       // El GPS del navegador NO se debe consultar porque se usó la coordenada canónica grabada
       expect(watchPositionSpy).not.toHaveBeenCalled();
     });
+  });
+
+  it('no consulta GET /sales en vista de Nueva Venta y filtra cargas a activeOnly=true', async () => {
+    const fetchMock = formFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SalesPage canSell={true} canViewLocation={false} view="create" />
+    </QueryClientProvider></MemoryRouter>);
+
+    await screen.findByRole('option', { name: /r-01.*ruta norte/i });
+
+    const requestedUrls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(requestedUrls.some(u => u.split('?')[0].endsWith('/sales'))).toBe(false);
+    expect(requestedUrls.some(u => u.endsWith('/loads?activeOnly=true'))).toBe(true);
   });
 });

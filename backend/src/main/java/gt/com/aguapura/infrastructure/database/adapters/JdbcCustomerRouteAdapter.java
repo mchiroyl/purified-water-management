@@ -473,6 +473,22 @@ public class JdbcCustomerRouteAdapter implements CustomerRoutePort {
     }
 
     @Override
+    public Optional<HousePhotoMeta> findHousePhotoMeta(UUID customerId) {
+        return jdbc.sql("""
+                SELECT f.id, f.sha256
+                FROM customer c
+                JOIN file_object f ON f.id = c.house_photo_file_id
+                WHERE c.id = :customerId AND f.status = 'ACTIVE'
+                """)
+                .param("customerId", customerId)
+                .query((rs, rowNum) -> new HousePhotoMeta(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("sha256")
+                ))
+                .optional();
+    }
+
+    @Override
     public Optional<HousePhotoFile> findHousePhoto(UUID customerId) {
         return jdbc.sql("""
                 SELECT f.id, f.media_type, f.content, f.sha256

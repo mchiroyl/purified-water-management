@@ -13,15 +13,18 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.Map;
 
@@ -74,10 +77,23 @@ public class CompanyConfigurationController {
 
     @GetMapping("/logo")
     @PreAuthorize("permitAll()")
-    public ResponseEntity<byte[]> getLogo() {
+    public ResponseEntity<byte[]> getLogo(
+            @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
         var logo = logoService.get();
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType(logo.mediaType()))
-                .cacheControl(CacheControl.noCache()).body(logo.content());
+        String etag = logo.id().toString();
+        String quoted = "\"" + etag + "\"";
+        var cacheControl = CacheControl.maxAge(Duration.ofDays(30)).cachePublic();
+        if (ifNoneMatch != null && (ifNoneMatch.equals(quoted) || ifNoneMatch.equals(etag))) {
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+                    .eTag(etag)
+                    .cacheControl(cacheControl)
+                    .build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(logo.mediaType()))
+                .cacheControl(cacheControl)
+                .eTag(etag)
+                .body(logo.content());
     }
 
     private UUID actor(Jwt jwt) { return UUID.fromString(jwt.getClaimAsString("userId")); }

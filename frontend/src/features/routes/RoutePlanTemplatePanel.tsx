@@ -80,7 +80,7 @@ export function RoutePlanTemplatePanel({ routes, customers }: Props) {
 
   const loadsQuery = useQuery({
     queryKey: ['route-loads-available', selectedRouteId],
-    queryFn: () => apiRequest<RouteLoadOption[]>('/loads'),
+    queryFn: () => apiRequest<RouteLoadOption[]>('/loads?activeOnly=true'),
   });
 
   const activeItineraryQuery = useQuery({

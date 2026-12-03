@@ -14,7 +14,7 @@ function renderPage() {
 describe('RouteLoadsPage', () => {
   it('muestra estado, artículos y confirmaciones independientes', async () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
-      const value = input.toString().endsWith('/loads') ? [{
+      const value = input.toString().split('?')[0].endsWith('/loads') ? [{
         id: 'l1', loadNumber: 'CARGA-000001', routeId: 'r1', routeCode: 'R-01', routeName: 'Ruta norte',
         sourceLocationId: 'w1', sourceLocationName: 'Bodega central', targetLocationId: 't1',
         targetLocationName: 'Inventario ruta norte', plannedDate: '2026-08-10', notes: '', status: 'RECEIVED',
@@ -48,7 +48,7 @@ describe('RouteLoadsPage', () => {
       if (input.toString().endsWith('/loads/l1/receipt')) {
         return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } }));
       }
-      if (input.toString().endsWith('/loads')) {
+      if (input.toString().split('?')[0].endsWith('/loads')) {
         return Promise.resolve(new Response(JSON.stringify([{
           id: 'l1', loadNumber: 'CARGA-000001', routeId: 'r1', routeCode: 'R-01', routeName: 'Ruta norte',
           sourceLocationId: 'w1', sourceLocationName: 'Bodega central', targetLocationId: 't1', targetLocationName: 'Inventario ruta norte',
@@ -82,7 +82,7 @@ describe('RouteLoadsPage', () => {
     });
     vi.stubGlobal('navigator', { geolocation: { watchPosition, clearWatch: vi.fn() } });
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
-      if (input.toString().endsWith('/loads')) {
+      if (input.toString().split('?')[0].endsWith('/loads')) {
         return Promise.resolve(new Response(JSON.stringify([{
           id: 'l1', loadNumber: 'CARGA-000001', routeId: 'r1', routeCode: 'R-01', routeName: 'Ruta norte',
           sourceLocationId: 'w1', sourceLocationName: 'Bodega central', targetLocationId: 't1', targetLocationName: 'Inventario ruta norte',
@@ -110,7 +110,7 @@ describe('RouteLoadsPage', () => {
       if (input.toString().endsWith('/loads/l1/receipt')) {
         return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } }));
       }
-      if (input.toString().endsWith('/loads')) {
+      if (input.toString().split('?')[0].endsWith('/loads')) {
         return Promise.resolve(new Response(JSON.stringify([{
           id: 'l1', loadNumber: 'RECARGA-000001', routeId: 'r1', routeCode: 'R-01', routeName: 'Ruta norte',
           sourceLocationId: 'w1', sourceLocationName: 'Bodega central', targetLocationId: 't1', targetLocationName: 'Inventario ruta norte',
@@ -133,7 +133,7 @@ describe('RouteLoadsPage', () => {
 
   it('permite alternar entre preparar carga y ver cargas registradas mediante el botón principal con estilo primary', async () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
-      const url = input.toString();
+      const url = input.toString().split('?')[0];
       if (url.endsWith('/loads')) {
         return Promise.resolve(new Response(JSON.stringify([{
           id: 'l1', loadNumber: 'CARGA-000001', routeId: 'r1', routeCode: 'R-01', routeName: 'Ruta norte',

@@ -159,7 +159,7 @@ describe('CreditPage', () => {
             )
           );
         }
-        if (url.endsWith('/sales')) {
+        if (url.split('?')[0].endsWith('/sales')) {
           return Promise.resolve(
             new Response(
               JSON.stringify([

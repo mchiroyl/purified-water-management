@@ -147,12 +147,28 @@ public class CustomerController {
     public ResponseEntity<byte[]> getHousePhoto(
             @PathVariable UUID id,
             @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
+        var cacheControl = CacheControl.maxAge(java.time.Duration.ofDays(7)).cachePrivate();
+        if (ifNoneMatch != null && !ifNoneMatch.isBlank()) {
+            var metaOpt = service.findHousePhotoMeta(id);
+            if (metaOpt.isPresent()) {
+                var meta = metaOpt.get();
+                String etagValue = meta.sha256() != null && !meta.sha256().isBlank()
+                        ? meta.sha256()
+                        : meta.fileId().toString();
+                String quotedEtag = "\"" + etagValue + "\"";
+                if (ifNoneMatch.equals(quotedEtag) || ifNoneMatch.equals(etagValue)) {
+                    return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+                            .eTag(etagValue)
+                            .cacheControl(cacheControl)
+                            .build();
+                }
+            }
+        }
         var photo = service.getHousePhoto(id);
         String etagValue = photo.sha256() != null && !photo.sha256().isBlank()
                 ? photo.sha256()
                 : photo.fileId().toString();
         String quotedEtag = "\"" + etagValue + "\"";
-        var cacheControl = CacheControl.maxAge(java.time.Duration.ofDays(7)).cachePrivate();
         if (ifNoneMatch != null && (ifNoneMatch.equals(quotedEtag) || ifNoneMatch.equals(etagValue))) {
             return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
                     .eTag(etagValue)

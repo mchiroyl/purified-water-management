@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { PageHeader } from '../../app/PageHeader';
 import { apiRequest } from '../../services/apiClient';
+import { daysAgoLocalDate } from '../../utils/dateInput';
 
 type Sale = { id: string; documentNumber: string; customerName: string; total: number };
 type Effect = {
@@ -38,8 +39,8 @@ const money = (value: number) =>
 export function AnnulmentsPage({ canRequest, canDecide }: { canRequest: boolean; canDecide: boolean }) {
   const client = useQueryClient();
   const sales = useQuery({
-    queryKey: ['sales'],
-    queryFn: () => apiRequest<Sale[]>('/sales'),
+    queryKey: ['sales', 'recent-30d'],
+    queryFn: () => apiRequest<Sale[]>(`/sales?from=${daysAgoLocalDate(30)}&limit=200`),
     enabled: canRequest,
   });
   const annulments = useQuery({

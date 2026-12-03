@@ -3,7 +3,7 @@ import { useEffect, useState, useMemo, Fragment, type FormEvent } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { PageHeader } from '../../app/PageHeader';
 import { apiRequest } from '../../services/apiClient';
-import { calendarOnlyProps, currentMonthDateBounds } from '../../utils/dateInput';
+import { calendarOnlyProps, currentMonthDateBounds, daysAgoLocalDate } from '../../utils/dateInput';
 import { formatWholeUnits, toWholeInt } from '../../utils/formatUnits';
 import { captureCurrentLocation } from '../../services/geolocation';
 import { RouteMapPanel, type RouteMapData } from '../routes/RouteMapPanel';
@@ -61,7 +61,11 @@ export function RouteLoadsPage({
     };
   }
 
-  const loads = useQuery({ queryKey: ['route-loads'], queryFn: () => apiRequest<RouteLoad[]>('/loads') });
+  const [showSettled, setShowSettled] = useState(false);
+  const loads = useQuery({
+    queryKey: ['route-loads', showSettled ? 'recent-30d' : 'active'],
+    queryFn: () => apiRequest<RouteLoad[]>(showSettled ? `/loads?from=${daysAgoLocalDate(30)}` : '/loads?activeOnly=true'),
+  });
   const company = useQuery({ queryKey: ['company-configuration'], queryFn: () => apiRequest<{ timezone: string }>('/company-configuration') });
   const locations = useQuery({ queryKey: ['inventory', 'locations'], queryFn: () => apiRequest<Location[]>('/inventory/locations'), enabled: canPrepare });
   const routes = useQuery({ queryKey: ['routes'], queryFn: () => apiRequest<Route[]>('/routes'), enabled: canPrepare });
@@ -83,7 +87,6 @@ export function RouteLoadsPage({
   const [successModal, setSuccessModal] = useState<{ title: string; message: string } | null>(null);
 
   const [mapLoadId, setMapLoadId] = useState<string | null>(null);
-  const [showSettled, setShowSettled] = useState(false);
 
   useEffect(() => {
     try {

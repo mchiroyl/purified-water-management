@@ -10,11 +10,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class CompanyLogoApplicationService {
     private static final int MAX_BYTES = 2 * 1024 * 1024;
     private final CompanyLogoPort persistence;
+    private final AtomicReference<CompanyLogoPort.LogoFile> cachedLogo = new AtomicReference<>();
 
     public CompanyLogoApplicationService(CompanyLogoPort persistence) { this.persistence = persistence; }
 
@@ -28,13 +30,25 @@ public class CompanyLogoApplicationService {
             throw validation("INVALID_LOGO_CONTENT", "El contenido del logotipo no corresponde a una imagen permitida.");
         }
         String safeName = originalName == null ? "logo" : originalName.replaceAll("[^A-Za-z0-9._-]", "_");
-        return persistence.save(new CompanyLogoPort.NewLogo(safeName, detected, content, sha256(content), actorId));
+        var saved = persistence.save(new CompanyLogoPort.NewLogo(safeName, detected, content, sha256(content), actorId));
+        cachedLogo.set(saved);
+        return saved;
     }
 
     @Transactional(readOnly = true)
     public CompanyLogoPort.LogoFile get() {
-        return persistence.find().orElseThrow(() -> new BusinessException("COMPANY_LOGO_NOT_FOUND",
+        var cached = cachedLogo.get();
+        if (cached != null) {
+            return cached;
+        }
+        var loaded = persistence.find().orElseThrow(() -> new BusinessException("COMPANY_LOGO_NOT_FOUND",
                 "La empresa aún no tiene un logotipo.", ErrorCategory.NOT_FOUND));
+        cachedLogo.set(loaded);
+        return loaded;
+    }
+
+    void clearCache() {
+        cachedLogo.set(null);
     }
 
     private String detect(byte[] bytes) {

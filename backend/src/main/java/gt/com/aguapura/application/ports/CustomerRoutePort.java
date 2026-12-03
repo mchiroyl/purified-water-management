@@ -36,6 +36,12 @@ public interface CustomerRoutePort {
     void deleteHousePhoto(UUID customerId, UUID actorId);
     Optional<HousePhotoFile> findHousePhoto(UUID customerId);
 
+    default Optional<HousePhotoMeta> findHousePhotoMeta(UUID customerId) {
+        return findHousePhoto(customerId).map(p -> new HousePhotoMeta(p.fileId(), p.sha256()));
+    }
+
+    record HousePhotoMeta(UUID fileId, String sha256) {}
+
     record HousePhotoFile(UUID fileId, String mediaType, byte[] content, String sha256) {
         public HousePhotoFile(UUID fileId, String mediaType, byte[] content) {
             this(fileId, mediaType, content, fileId != null ? fileId.toString() : "");

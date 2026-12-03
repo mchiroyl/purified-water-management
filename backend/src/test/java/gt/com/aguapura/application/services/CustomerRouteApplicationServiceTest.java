@@ -82,6 +82,39 @@ class CustomerRouteApplicationServiceTest {
                 .hasMessage("La fotografía de la fachada debe pesar entre 1 byte y 5 MB.");
     }
 
+    @Test
+    void cachesHousePhotoInMemoryServesMetaWithoutByteaAndEvictsOnChange() {
+        UUID actor = UUID.randomUUID();
+        var created = service.createCustomer(new CreateCustomerRequest("C-099", "Tienda Cache",
+                "Luis", "55550199", "", "Calle Cache", "PERMANENT", false, BigDecimal.ZERO), actor);
+        byte[] photo1 = new byte[]{(byte) 0xff, (byte) 0xd8, (byte) 0xff, (byte) 0xe0, 1, 2, 3, 4};
+        service.uploadHousePhoto(created.id(), "fachada1.jpg", "image/jpeg", photo1, actor);
+
+        // First read loads from persistence; second read & meta check hit RAM cache
+        var first = service.getHousePhoto(created.id());
+        var second = service.getHousePhoto(created.id());
+        var meta = service.findHousePhotoMeta(created.id());
+
+        assertThat(first.content()).isEqualTo(photo1);
+        assertThat(second.content()).isEqualTo(photo1);
+        assertThat(meta).isPresent();
+        assertThat(meta.get().fileId()).isEqualTo(first.fileId());
+        assertThat(persistence.findHousePhotoCalls).isEqualTo(1);
+        assertThat(persistence.findHousePhotoMetaCalls).isZero();
+
+        // Uploading a new photo evicts the cached entry so the next read fetches the updated image
+        byte[] photo2 = new byte[]{(byte) 0xff, (byte) 0xd8, (byte) 0xff, (byte) 0xe0, 9, 8, 7, 6};
+        service.uploadHousePhoto(created.id(), "fachada2.jpg", "image/jpeg", photo2, actor);
+        var updated = service.getHousePhoto(created.id());
+        assertThat(updated.content()).isEqualTo(photo2);
+        assertThat(persistence.findHousePhotoCalls).isEqualTo(2);
+
+        // Deleting also evicts cache
+        service.deleteHousePhoto(created.id(), actor);
+        assertThatThrownBy(() -> service.getHousePhoto(created.id()))
+                .isInstanceOf(BusinessException.class);
+    }
+
     private static final class FakeCustomerRoutePort implements CustomerRoutePort {
         private NewCustomer createdCustomer;
         private boolean duplicate;
@@ -121,13 +154,22 @@ class CustomerRouteApplicationServiceTest {
         @Override public Optional<UUID> findSellerIdByUserId(UUID userId) { return Optional.empty(); }
 
         private final java.util.Map<UUID, HousePhotoFile> photos = new java.util.HashMap<>();
+        private int findHousePhotoCalls;
+        private int findHousePhotoMetaCalls;
         @Override public UUID saveHousePhoto(UUID customerId, String originalName, String mediaType, byte[] content, UUID actorId) {
             UUID id = UUID.randomUUID();
             photos.put(customerId, new HousePhotoFile(id, mediaType, content));
             return id;
         }
         @Override public void deleteHousePhoto(UUID customerId, UUID actorId) { photos.remove(customerId); }
-        @Override public Optional<HousePhotoFile> findHousePhoto(UUID customerId) { return Optional.ofNullable(photos.get(customerId)); }
+        @Override public Optional<HousePhotoFile> findHousePhoto(UUID customerId) {
+            findHousePhotoCalls++;
+            return Optional.ofNullable(photos.get(customerId));
+        }
+        @Override public Optional<HousePhotoMeta> findHousePhotoMeta(UUID customerId) {
+            findHousePhotoMetaCalls++;
+            return Optional.ofNullable(photos.get(customerId)).map(p -> new HousePhotoMeta(p.fileId(), p.sha256()));
+        }
 
         private CustomerView customerView(NewCustomer customer) {
             return new CustomerView(UUID.randomUUID(), customer.code(), customer.name(), customer.contactName(),

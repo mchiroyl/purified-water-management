@@ -114,8 +114,8 @@ export function InventoryPage({ canManage, view = 'create' }: InventoryPageProps
   });
 
   const loads = useQuery({
-    queryKey: ['route-loads'],
-    queryFn: () => apiRequest<RouteLoad[]>('/loads'),
+    queryKey: ['route-loads', 'active'],
+    queryFn: () => apiRequest<RouteLoad[]>('/loads?activeOnly=true'),
   });
 
   const products = useQuery({

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../../app/PageHeader';
 import { useState, type FormEvent } from 'react';
 import { apiRequest } from '../../services/apiClient';
-import { calendarOnlyProps, currentMonthDateTimeBounds } from '../../utils/dateInput';
+import { calendarOnlyProps, currentMonthDateTimeBounds, daysAgoLocalDate } from '../../utils/dateInput';
 
 type Authorization = {
   id: string;
@@ -85,8 +85,8 @@ export function OperationsControlPage({ canDecide }: { canDecide: boolean }) {
   });
 
   const settlements = useQuery({
-    queryKey: ['settlements'],
-    queryFn: () => apiRequest<SettlementSummary[]>('/settlements'),
+    queryKey: ['settlements', 'recent-30d'],
+    queryFn: () => apiRequest<SettlementSummary[]>(`/settlements?from=${daysAgoLocalDate(30)}`),
   });
 
   const [authorization, setAuthorization] = useState({
