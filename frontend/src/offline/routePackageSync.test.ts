@@ -166,4 +166,47 @@ describe('routePackageSync - resolveOfflinePrice', () => {
     expect(result?.unitPrice).toBe(16.0);
     expect(result?.priceTierId).toBe('tier-10');
   });
+
+  it('aplica factor de conversión (unitsPerPresentation) en tramos por volumen offline', async () => {
+    const db = await openMobileDatabase(databaseName('tier-conversion-factor'));
+
+    const customerId = 'c0a80101-1111-2222-3333-444455556666';
+    const presentationId = 'd0b90202-aaaa-bbbb-cccc-ddddeeeeffff';
+
+    // Fardo de 22 unidades
+    await db.put('presentations', {
+      id: presentationId,
+      productId: 'prod-1',
+      code: 'FARDO-22',
+      name: 'FARDO 22 UNIDAD',
+      unitsPerPresentation: '22',
+      active: true,
+      activeIndex: 1,
+    });
+
+    await db.put('priceTiers', {
+      id: 'tier-normal',
+      priceVersionId: 'ver-001',
+      presentationId,
+      minBaseUnits: '1',
+      maxBaseUnits: '21',
+      unitPrice: '5.00',
+    });
+    await db.put('priceTiers', {
+      id: 'tier-mayorista',
+      priceVersionId: 'ver-001',
+      presentationId,
+      minBaseUnits: '22',
+      maxBaseUnits: null,
+      unitPrice: '3.50',
+    });
+
+    // 1 presentación * 22 unidades base = 22 -> debe coincidir con tier-mayorista (Q3.50)
+    const result = await resolveOfflinePrice(customerId, presentationId, 1, db);
+
+    expect(result).not.toBeNull();
+    expect(result?.isSpecial).toBe(false);
+    expect(result?.unitPrice).toBe(3.5);
+    expect(result?.priceTierId).toBe('tier-mayorista');
+  });
 });

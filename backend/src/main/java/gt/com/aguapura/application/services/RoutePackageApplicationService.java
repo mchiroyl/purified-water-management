@@ -96,15 +96,15 @@ public class RoutePackageApplicationService {
 
         // 3. Find Route and Route Run/Load
         LocalDate businessDate = LocalDate.now(zone);
-        List<CustomerRoutePort.RouteView> allRoutes = customerRoutePort.findRoutes(Optional.empty());
-        var matchedRoute = allRoutes.stream().filter(r -> r.id().equals(routeId)).findFirst().orElse(null);
+        var matchedRoute = customerRoutePort.findRouteById(routeId).orElse(null);
 
         String routeRunId;
         String sellerId = matchedRoute != null && matchedRoute.sellerId() != null ? matchedRoute.sellerId().toString() : userId.toString();
         String vehicleId = matchedRoute != null && matchedRoute.vehicleId() != null ? matchedRoute.vehicleId().toString() : null;
 
-        // Route Loads for this route
-        List<RouteLoadPort.LoadView> allLoads = routeLoadPort.findLoads(Optional.empty());
+        // Route Loads for this route on businessDate only (pushed down to SQL instead of full history)
+        List<RouteLoadPort.LoadView> allLoads = routeLoadPort.findLoads(
+                Optional.empty(), Optional.of(businessDate), Optional.of(businessDate), false);
         var routeLoadsForRoute = allLoads.stream()
                 .filter(l -> l.routeId().equals(routeId))
                 .filter(l -> businessDate.equals(l.plannedDate()))
@@ -144,9 +144,9 @@ public class RoutePackageApplicationService {
                 nowIso
         );
 
-        // 5. Customers for this route
-        List<CustomerRoutePort.CustomerView> allCustomers = customerRoutePort.findCustomers(Optional.empty());
-        List<RoutePackageResponse.CustomerSnapshot> customerSnapshots = allCustomers.stream()
+        // 5. Customers for this route (filtered directly in PostgreSQL)
+        List<CustomerRoutePort.CustomerView> routeCustomers = customerRoutePort.findActiveCustomersByRoute(routeId);
+        List<RoutePackageResponse.CustomerSnapshot> customerSnapshots = routeCustomers.stream()
                 .filter(c -> routeId.equals(c.routeId()))
                 .filter(c -> !"INACTIVE".equalsIgnoreCase(c.status()))
                 .map(c -> new RoutePackageResponse.CustomerSnapshot(
@@ -239,11 +239,11 @@ public class RoutePackageApplicationService {
             }
         }
 
-        // Special prices: include all active authorized special prices so any customer
-        // has their authorized pricing available offline without network signal.
-        List<PricingPort.SpecialPriceView> allSpecialPrices = pricingPort.findSpecialPrices();
-        List<RoutePackageResponse.SpecialPriceSnapshot> specialPriceSnapshots = allSpecialPrices.stream()
+        // Special prices: query only ACTIVE and non-expired authorized special prices in SQL
+        List<PricingPort.SpecialPriceView> activeSpecialPrices = pricingPort.findActiveSpecialPrices(now);
+        List<RoutePackageResponse.SpecialPriceSnapshot> specialPriceSnapshots = activeSpecialPrices.stream()
                 .filter(sp -> "ACTIVE".equalsIgnoreCase(sp.status()))
+                .filter(sp -> sp.validTo() == null || sp.validTo().isAfter(now))
                 .map(sp -> new RoutePackageResponse.SpecialPriceSnapshot(
                         sp.id().toString(),
                         sp.customerId().toString(),
@@ -281,13 +281,12 @@ public class RoutePackageApplicationService {
             }
         }
 
-        // 9. Route Inventory
+        // 9. Route Inventory (query only this route's inventory location)
         List<RoutePackageResponse.RouteInventoryRecord> routeInventoryRecords = new ArrayList<>();
         Optional<UUID> targetLocationOpt = routeLoadPort.findActiveRouteLocation(routeId);
         if (targetLocationOpt.isPresent()) {
             UUID targetLocId = targetLocationOpt.get();
-            var locations = inventoryPort.findLocations(Optional.empty());
-            var matchedLoc = locations.stream().filter(l -> l.id().equals(targetLocId)).findFirst().orElse(null);
+            var matchedLoc = inventoryPort.findLocationById(targetLocId).orElse(null);
             if (matchedLoc != null && matchedLoc.balances() != null) {
                 for (var b : matchedLoc.balances()) {
                     routeInventoryRecords.add(new RoutePackageResponse.RouteInventoryRecord(

@@ -160,6 +160,14 @@ public class JdbcCustomerRouteAdapter implements CustomerRoutePort {
     }
 
     @Override
+    public List<CustomerView> findActiveCustomersByRoute(UUID routeId) {
+        return jdbc.sql(customerSelect() + " AND cr.route_id = :routeId AND c.status <> 'INACTIVE' ORDER BY c.name, c.code")
+                .param("routeId", routeId)
+                .query((rs, rowNum) -> customerRow(rs))
+                .list();
+    }
+
+    @Override
     public Optional<CustomerView> findCustomerById(UUID id) {
         return jdbc.sql(customerSelect() + " AND c.id = :id")
                 .param("id", id)
@@ -229,6 +237,14 @@ public class JdbcCustomerRouteAdapter implements CustomerRoutePort {
         var statement = jdbc.sql(routeSelect() + filter + " ORDER BY r.name, r.code");
         if (sellerId.isPresent()) statement = statement.param("sellerId", sellerId.get());
         return statement.query((rs, rowNum) -> routeRow(rs)).list();
+    }
+
+    @Override
+    public Optional<RouteView> findRouteById(UUID routeId) {
+        return jdbc.sql(routeSelect() + " WHERE r.id = :id")
+                .param("id", routeId)
+                .query((rs, rowNum) -> routeRow(rs))
+                .optional();
     }
 
     @Override

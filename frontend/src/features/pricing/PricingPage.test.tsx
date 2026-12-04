@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, vi } from 'vitest';
 import { PricingPage } from './PricingPage';
@@ -245,6 +245,130 @@ describe('PricingPage', () => {
     // Y cada opción dentro de su respectivo contenedor
     const routeBadges = screen.getAllByText(/🚚 Ruta/i);
     expect(routeBadges.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('muestra estado real Vencido, filtra historial inactivo y permite editar o reactivar precios especiales', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.endsWith('/pricing/special-prices') && (!init?.method || init.method === 'GET')) {
+        return Promise.resolve(new Response(JSON.stringify([
+          {
+            id: 'sp-expired',
+            customerId: 'c1',
+            customerCode: 'CLI-001',
+            customerName: 'Abarrotes Vencido',
+            presentationId: 'pres1',
+            presentationName: 'FARDO 22 UNIDAD',
+            unitPrice: 3.5,
+            validFrom: '2026-10-01T10:00:00Z',
+            validTo: '2026-11-30T23:59:00Z',
+            status: 'ACTIVE',
+            routeId: 'r1',
+            routeName: 'Ruta Norte',
+          },
+          {
+            id: 'sp-hist',
+            customerId: 'c2',
+            customerCode: 'CLI-002',
+            customerName: 'Historial Inactivo',
+            presentationId: 'pres1',
+            presentationName: 'FARDO 22 UNIDAD',
+            unitPrice: 4.98,
+            validFrom: '2026-10-01T10:00:00Z',
+            validTo: '2026-10-01T10:05:00Z',
+            status: 'INACTIVE',
+            routeId: 'r1',
+            routeName: 'Ruta Norte',
+          },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      if (url.endsWith('/pricing/special-prices/sp-expired') && init?.method === 'PUT') {
+        return Promise.resolve(new Response(JSON.stringify({
+          id: 'sp-expired',
+          customerId: 'c1',
+          customerName: 'Abarrotes Vencido',
+          presentationName: 'FARDO 22 UNIDAD',
+          unitPrice: 3.25,
+          validFrom: '2026-10-01T10:00:00Z',
+          validTo: null,
+          status: 'ACTIVE',
+          routeId: 'r1',
+          routeName: 'Ruta Norte',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <PricingPage view="list" canManage canApprove canRequestDiscount={false} />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Abarrotes Vencido')).toBeInTheDocument();
+    expect(screen.getByText('Vencido')).toBeInTheDocument();
+    // Por defecto oculta registros INACTIVE históricos
+    expect(screen.queryByText('Historial Inactivo')).not.toBeInTheDocument();
+
+    // Abrir historial completo
+    fireEvent.click(screen.getByRole('button', { name: /Todos \(incl\. historial\)/i }));
+    expect(await screen.findByText('Historial Inactivo')).toBeInTheDocument();
+    expect(screen.getByText('Inactivo')).toBeInTheDocument();
+
+    // Volver a vigentes y editar sp-expired quitando vencimiento
+    fireEvent.click(screen.getByRole('button', { name: /Solo vigentes/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Editar/i }));
+
+    expect(await screen.findByRole('heading', { name: /Editar precio especial/i })).toBeInTheDocument();
+    const priceInput = screen.getByLabelText(/Precio unitario/i);
+    fireEvent.change(priceInput, { target: { value: '3.25' } });
+    fireEvent.click(screen.getByRole('button', { name: /Dejar sin límite/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Guardar cambios/i }));
+
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find(([input, init]) =>
+        input.toString().endsWith('/pricing/special-prices/sp-expired') && init?.method === 'PUT'
+      );
+      expect(putCall).toBeDefined();
+      expect(JSON.parse((putCall?.[1] as RequestInit).body as string)).toEqual({
+        unitPrice: 3.25,
+        validTo: null,
+        status: 'ACTIVE',
+      });
+    });
+  });
+
+  it('permite dejar vacío Hasta (opcional) y aceptar fechas de meses futuros en precios especiales', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url.includes('/customers')) {
+        return Promise.resolve(new Response(JSON.stringify([
+          { id: 'c1', code: 'CLI-001', name: 'Tienda La Bendición' }
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      if (url.includes('/products')) {
+        return Promise.resolve(new Response(JSON.stringify([
+          { id: 'p1', name: 'Garrafón', presentations: [{ id: 'pres1', code: 'F-22', name: 'FARDO 22 UNIDAD', active: true }] }
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }));
+
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <PricingPage canManage canApprove canRequestDiscount />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    const hastaInput = await screen.findByLabelText(/Hasta \(opcional\)/i) as HTMLInputElement;
+    expect(hastaInput.max).toBe('');
+    fireEvent.change(hastaInput, { target: { value: '2027-06-30T23:59' } });
+    expect(hastaInput.value).toBe('2027-06-30T23:59');
   });
 });
 

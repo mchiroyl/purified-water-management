@@ -20,6 +20,18 @@ public interface PricingPort {
     PriceListView activatePriceVersion(UUID versionId, Instant activatedAt);
     SpecialPriceView createSpecialPrice(NewSpecialPrice item);
     List<SpecialPriceView> findSpecialPrices();
+    default Optional<SpecialPriceView> findSpecialPriceById(UUID id) {
+        return findSpecialPrices().stream().filter(sp -> sp.id().equals(id)).findFirst();
+    }
+    default SpecialPriceView updateSpecialPrice(UUID id, BigDecimal unitPrice, Instant validTo, String status, UUID actorId) {
+        throw new UnsupportedOperationException("updateSpecialPrice no implementado");
+    }
+    default List<SpecialPriceView> findActiveSpecialPrices(Instant at) {
+        return findSpecialPrices().stream()
+                .filter(sp -> "ACTIVE".equalsIgnoreCase(sp.status()))
+                .filter(sp -> sp.validTo() == null || sp.validTo().isAfter(at))
+                .toList();
+    }
     Optional<PricePolicy.SpecialPrice> findSpecialPrice(UUID customerId, UUID presentationId, Instant at);
     List<PricePolicy.Tier> findApplicableTiers(UUID presentationId, Instant at);
     DiscountView createDiscount(NewDiscount item);

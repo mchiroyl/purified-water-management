@@ -14,6 +14,11 @@ public interface CustomerRoutePort {
     CustomerView updateCustomer(UUID id, UpdateCustomer customer);
     void deleteCustomer(UUID id);
     List<CustomerView> findCustomers(Optional<UUID> sellerId);
+    default List<CustomerView> findActiveCustomersByRoute(UUID routeId) {
+        return findCustomers(Optional.empty()).stream()
+                .filter(c -> routeId.equals(c.routeId()) && !"INACTIVE".equalsIgnoreCase(c.status()))
+                .toList();
+    }
     default Optional<CustomerView> findCustomerById(UUID id) {
         return findCustomers(Optional.empty()).stream().filter(c -> c.id().equals(id)).findFirst();
     }
@@ -23,6 +28,9 @@ public interface CustomerRoutePort {
     RouteView updateRouteIfUnassigned(UUID id, NewRoute route);
     RouteView setRouteActiveIfUnassigned(UUID id, boolean active);
     List<RouteView> findRoutes(Optional<UUID> sellerId);
+    default Optional<RouteView> findRouteById(UUID routeId) {
+        return findRoutes(Optional.empty()).stream().filter(r -> r.id().equals(routeId)).findFirst();
+    }
     boolean vehicleCodeExists(String code);
     VehicleView createVehicle(NewVehicle vehicle);
     VehicleView updateVehicleIfUnassigned(UUID id, NewVehicle vehicle);

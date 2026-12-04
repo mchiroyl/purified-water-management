@@ -79,6 +79,15 @@ public class JdbcInventoryAdapter implements InventoryPort {
         )).toList();
     }
 
+    @Override
+    public Optional<LocationView> findLocationById(UUID locationId) {
+        return jdbc.sql(locationSelect() + " WHERE il.id=:id")
+                .param("id", locationId)
+                .query((rs, row) -> locationRow(rs))
+                .optional()
+                .map(this::withBalances);
+    }
+
     private Map<UUID, List<BalanceView>> fetchBalancesBatch(List<UUID> locationIds) {
         if (locationIds.isEmpty()) return Map.of();
         var rows = jdbc.sql("""

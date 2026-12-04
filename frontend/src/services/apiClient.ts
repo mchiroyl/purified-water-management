@@ -138,7 +138,9 @@ function headersFor(init: RequestInit, accept: string): Headers {
   return headers;
 }
 
-async function fetchWithRefresh(path: string, init: RequestInit, accept: string): Promise<Response> {
+export type ApiRequestInit = RequestInit & { timeoutMs?: number };
+
+async function fetchWithRefresh(path: string, init: ApiRequestInit, accept: string): Promise<Response> {
   if (isOfflineOverride?.() && !path.startsWith('/auth/')) {
     // NOTE: Do NOT publish 'agua-pura:request-failure' here.
     // This is intentional FORCE_OFFLINE mode, not a real network failure.
@@ -147,27 +149,27 @@ async function fetchWithRefresh(path: string, init: RequestInit, accept: string)
     throw new TypeError('Modo local activo: conexión externa suspendida.');
   }
 
-  const timeoutMs = 8_000;
+  const { timeoutMs = 8_000, ...fetchInit } = init;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new DOMException('Tiempo de espera de red agotado.', 'TimeoutError')), timeoutMs);
 
   let combinedSignal: AbortSignal = controller.signal;
-  if (init.signal) {
-    if (init.signal.aborted) {
+  if (fetchInit.signal) {
+    if (fetchInit.signal.aborted) {
       controller.abort();
     } else if (typeof AbortSignal.any === 'function') {
-      combinedSignal = AbortSignal.any([init.signal, controller.signal]);
+      combinedSignal = AbortSignal.any([fetchInit.signal, controller.signal]);
     } else {
-      init.signal.addEventListener('abort', () => controller.abort());
+      fetchInit.signal.addEventListener('abort', () => controller.abort());
     }
   }
 
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
-      ...init,
+      ...fetchInit,
       signal: combinedSignal,
-      headers: headersFor(init, accept),
+      headers: headersFor(fetchInit, accept),
       credentials: 'include',
     });
   } catch (error) {
@@ -185,9 +187,9 @@ async function fetchWithRefresh(path: string, init: RequestInit, accept: string)
       const retryTimer = setTimeout(() => retryController.abort(new DOMException('Tiempo de espera de red agotado.', 'TimeoutError')), timeoutMs);
       try {
         response = await fetch(`${baseUrl}${path}`, {
-          ...init,
+          ...fetchInit,
           signal: retryController.signal,
-          headers: headersFor(init, accept),
+          headers: headersFor(fetchInit, accept),
           credentials: 'include',
         });
       } finally {
@@ -268,7 +270,7 @@ export async function preloadOfflineCatalogs(roles: string[] = []): Promise<void
   await Promise.allSettled(common.map(ep => apiRequest(ep)));
 }
 
-export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiRequest<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
   const isGet = !init.method || init.method.toUpperCase() === 'GET';
 
   // Si estamos en modo offline forzado y es lectura (GET), responder de inmediato desde la caché local

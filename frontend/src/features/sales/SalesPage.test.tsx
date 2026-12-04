@@ -598,4 +598,78 @@ describe('SalesPage', () => {
     expect(requestedUrls.some(u => u.split('?')[0].endsWith('/sales'))).toBe(false);
     expect(requestedUrls.some(u => u.endsWith('/loads?activeOnly=true'))).toBe(true);
   });
+
+  it('envía quantity * conversionFactor a /pricing/resolve y no muestra Precio General mientras consulta al servidor', async () => {
+    let resolvePricing!: (value: Response) => void;
+    const pricingPromise = new Promise<Response>(resolve => {
+      resolvePricing = resolve;
+    });
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
+      const path = input.toString().split('?')[0];
+      if (path.endsWith('/pricing/resolve')) {
+        return pricingPromise;
+      }
+      if (path.endsWith('/routes')) {
+        return Promise.resolve(new Response(JSON.stringify([{ id: 'route-1', code: 'R-01', name: 'Ruta norte', status: 'ACTIVE' }]), { status: 200 }));
+      }
+      if (path.endsWith('/customers')) {
+        return Promise.resolve(new Response(JSON.stringify([
+          { id: 'customer-1', code: 'C-01', name: 'Calin central', status: 'ACTIVE', routeId: 'route-1', customerType: 'PERMANENT', creditAllowed: false, creditLimit: 0, currentBalance: 0 }
+        ]), { status: 200 }));
+      }
+      if (path.endsWith('/products')) {
+        return Promise.resolve(new Response(JSON.stringify([{
+          id: 'product-1', code: 'FARDO', name: 'Fardo', active: true, controlsInventory: true,
+          presentations: [{ id: 'pres-fardo', code: 'F-22', name: 'FARDO 22 UNIDAD', conversionFactor: 22, active: true }]
+        }]), { status: 200 }));
+      }
+      if (path.endsWith('/pricing/lists')) {
+        return Promise.resolve(new Response(JSON.stringify([{
+          id: 'list-1', code: 'GEN', name: 'General', status: 'ACTIVE', currencyCode: 'GTQ',
+          versions: [{
+            id: 'ver-1', versionNumber: 1, status: 'ACTIVE',
+            tiers: [{ id: 'tier-1', presentationId: 'pres-fardo', minimumBaseUnits: 1, unitPrice: 5.0 }]
+          }]
+        }]), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SalesPage canSell={true} canViewLocation={false} view="create" />
+    </QueryClientProvider></MemoryRouter>);
+
+    await screen.findByRole('option', { name: /r-01.*ruta norte/i });
+    fireEvent.change(screen.getByLabelText('Ruta'), { target: { value: 'route-1' } });
+    await waitFor(() => expect(screen.getByLabelText('Cliente')).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText('Cliente'), { target: { value: 'customer-1' } });
+    fireEvent.change(screen.getByLabelText('Presentación'), { target: { value: 'pres-fardo' } });
+
+    // Mientras /pricing/resolve está pendiente, NO debe mostrar "Precio General de lista"
+    expect(await screen.findByText(/Consultando precio autorizado/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Precio General de lista/i)).not.toBeInTheDocument();
+
+    // Verifica que envió quantityBaseUnits = 1 * 22 = 22
+    await waitFor(() => {
+      const resolveCall = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/pricing/resolve'));
+      expect(resolveCall).toBeDefined();
+      expect(JSON.parse((resolveCall?.[1] as RequestInit).body as string)).toEqual({
+        customerId: 'customer-1',
+        presentationId: 'pres-fardo',
+        quantityBaseUnits: 22,
+      });
+    });
+
+    // Ahora responde el servidor con precio especial Q3.00
+    resolvePricing(new Response(JSON.stringify({
+      unitPrice: 3.0,
+      source: 'CUSTOMER_SPECIAL_PRICE',
+      specialPriceId: 'sp-1',
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+    expect(await screen.findByText(/Precio Especial asignado:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Q3\.00 c\/u/i)).toBeInTheDocument();
+  });
 });

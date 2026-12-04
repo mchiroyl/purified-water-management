@@ -9,6 +9,7 @@ import { captureCurrentLocation } from '../../services/geolocation';
 import { RouteMapPanel, type RouteMapData } from '../routes/RouteMapPanel';
 import { VendorItineraryMap } from '../routes/VendorItineraryMap';
 import type { DailyItineraryRunResponse } from '../routes/types';
+import { downloadAndSaveRoutePackage } from '../../offline/routePackageSync';
 
 type LoadItem = { id: string; productId: string; productCode: string; productName: string; baseUnitCode: string; quantityBaseUnits: number };
 type Correction = { id: string; productId: string; productName: string; quantityDelta: number; reason: string; actorUsername: string; createdAt: string };
@@ -84,7 +85,16 @@ export function RouteLoadsPage({
   const [activeLoadId, setActiveLoadId] = useState<string | null>(null);
   const [correctingLoad, setCorrectingLoad] = useState<RouteLoad | null>(null);
   const [correctionForm, setCorrectionForm] = useState<CorrectionForm>({ productId: '', quantityDelta: 0, reason: '' });
-  const [successModal, setSuccessModal] = useState<{ title: string; message: string } | null>(null);
+  const [successModal, setSuccessModal] = useState<{
+    title: string;
+    message: string;
+    routeId?: string;
+    catalogSyncing?: boolean;
+    catalogSynced?: boolean;
+    catalogCounts?: { customers: number; products: number; specialPrices: number };
+    catalogError?: string;
+  } | null>(null);
+  const [isRetryingCatalog, setIsRetryingCatalog] = useState(false);
 
   const [mapLoadId, setMapLoadId] = useState<string | null>(null);
 
@@ -206,18 +216,49 @@ export function RouteLoadsPage({
     }
   });
 
+  const syncCatalogForReceipt = async (targetRouteId: string) => {
+    try {
+      const pkg = await downloadAndSaveRoutePackage(targetRouteId);
+      setSuccessModal(prev => prev ? {
+        ...prev,
+        catalogSyncing: false,
+        catalogSynced: true,
+        catalogCounts: {
+          customers: pkg.customers?.length ?? 0,
+          products: pkg.products?.length ?? 0,
+          specialPrices: pkg.specialPrices?.length ?? 0,
+        },
+        catalogError: undefined,
+      } : null);
+    } catch (e) {
+      setSuccessModal(prev => prev ? {
+        ...prev,
+        catalogSyncing: false,
+        catalogSynced: false,
+        catalogError: e instanceof Error ? e.message : 'No se pudo descargar el catálogo offline de ruta.',
+      } : null);
+    }
+  };
+
   const transition = useMutation({
-    mutationFn: ({ id, action, body }: { id: string; action: string; body?: unknown }) => apiRequest<RouteLoad>(`/loads/${id}/${action}`, {
+    mutationFn: ({ id, action, body }: { id: string; action: string; body?: unknown; routeId?: string }) => apiRequest<RouteLoad>(`/loads/${id}/${action}`, {
       method: 'POST', body: body === undefined ? undefined : JSON.stringify(body),
     }),
-    onSuccess: (_, variables) => {
+    onSuccess: (data, variables) => {
       setActiveLoadId(null);
       refresh();
       if (variables.action === 'receipt') {
+        const targetRouteId = data?.routeId || variables.routeId;
         setSuccessModal({
           title: '¡Recepción Confirmada!',
-          message: 'La carga ha sido recibida exitosamente en el camión. Se registraron las coordenadas GPS y las existencias quedaron cargadas a tu jornada.'
+          message: 'La carga ha sido recibida exitosamente en el camión. Se registraron las coordenadas GPS y las existencias quedaron cargadas a tu jornada.',
+          routeId: targetRouteId,
+          catalogSyncing: Boolean(targetRouteId),
+          catalogSynced: !targetRouteId,
         });
+        if (targetRouteId) {
+          void syncCatalogForReceipt(targetRouteId);
+        }
       } else if (variables.action === 'warehouse-confirmation') {
         setSuccessModal({
           title: '¡Entrega de Bodega Confirmada!',
@@ -257,7 +298,7 @@ export function RouteLoadsPage({
     setLocationError('');
     setActiveLoadId(load.id);
     if (load.loadType === 'REPLENISHMENT') {
-      transition.mutate({ id: load.id, action: 'receipt', body: {} });
+      transition.mutate({ id: load.id, action: 'receipt', body: {}, routeId: load.routeId });
       return;
     }
     setIsCapturingLocation(true);
@@ -273,7 +314,7 @@ export function RouteLoadsPage({
         },
       });
       setLocationProgress('');
-      transition.mutate({ id: load.id, action: 'receipt', body: { location } });
+      transition.mutate({ id: load.id, action: 'receipt', body: { location }, routeId: load.routeId });
     } catch (error) {
       setLocationProgress('');
       setLocationError(error instanceof Error ? error.message : 'No fue posible obtener la ubicación.');
@@ -800,16 +841,77 @@ export function RouteLoadsPage({
             <h3 style={{ margin: '0 0 0.5rem', color: '#0f172a', fontSize: '1.25rem', fontWeight: 700 }}>
               {successModal.title}
             </h3>
-            <p style={{ margin: '0 0 1.25rem', color: '#475569', fontSize: '0.9rem', lineHeight: 1.5 }}>
+            <p style={{ margin: '0 0 1rem', color: '#475569', fontSize: '0.9rem', lineHeight: 1.5 }}>
               {successModal.message}
             </p>
+            {successModal.routeId && successModal.catalogSyncing && (
+              <div style={{
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                color: '#1e40af',
+                borderRadius: '8px',
+                padding: '0.6rem 0.8rem',
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                marginBottom: '1rem',
+              }}>
+                Descargando catálogo y precios especiales de ruta…
+              </div>
+            )}
+            {successModal.routeId && !successModal.catalogSyncing && successModal.catalogSynced && successModal.catalogCounts && (
+              <div style={{
+                background: '#f0fdf4',
+                border: '1px solid #bbf7d0',
+                color: '#166534',
+                borderRadius: '8px',
+                padding: '0.6rem 0.8rem',
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                marginBottom: '1rem',
+              }}>
+                Catálogo offline listo: {successModal.catalogCounts.customers} clientes, {successModal.catalogCounts.products} productos y {successModal.catalogCounts.specialPrices} precios especiales descargados.
+              </div>
+            )}
+            {successModal.routeId && !successModal.catalogSyncing && !successModal.catalogSynced && (
+              <div style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#92400e',
+                borderRadius: '8px',
+                padding: '0.65rem 0.8rem',
+                fontSize: '0.82rem',
+                marginBottom: '1rem',
+                textAlign: 'left',
+              }}>
+                <strong style={{ display: 'block', marginBottom: '0.2rem' }}>
+                  No se pudo descargar el catálogo offline de ruta
+                </strong>
+                <div style={{ marginBottom: '0.5rem' }}>
+                  {successModal.catalogError || 'Reintenta antes de salir a ruta sin señal.'}
+                </div>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={isRetryingCatalog}
+                  style={{ width: '100%', fontWeight: 700, borderColor: '#f59e0b', color: '#92400e', background: '#fef3c7' }}
+                  onClick={() => {
+                    if (!successModal.routeId) return;
+                    setIsRetryingCatalog(true);
+                    void syncCatalogForReceipt(successModal.routeId).finally(() => setIsRetryingCatalog(false));
+                  }}
+                >
+                  {isRetryingCatalog ? 'Descargando catálogo…' : 'Reintentar descarga del catálogo'}
+                </button>
+              </div>
+            )}
             <button
               type="button"
               className="primary"
+              disabled={Boolean(successModal.catalogSyncing)}
               style={{ width: '100%', minHeight: '44px', fontSize: '0.95rem', fontWeight: 700, background: '#059669', borderColor: '#059669' }}
               onClick={() => setSuccessModal(null)}
             >
-              Entendido
+              {successModal.catalogSyncing ? 'Preparando catálogo…' : 'Entendido'}
             </button>
           </div>
         </div>

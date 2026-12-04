@@ -30,12 +30,14 @@ export type SaleOfflinePaymentInput = {
 };
 
 export type QueueSaleInput = {
+  clientReference?: string;
   routeId: string;
   sellerId: string;
   deviceId: string;
   customerId: string;
   items: SaleOfflineItemInput[];
   payments: SaleOfflinePaymentInput[];
+  hasSplitPayments?: boolean;
   location: GeoLocationSnapshot;
   currencyCode?: string;
   subtotal?: number;
@@ -126,7 +128,7 @@ export async function queueSale(
     };
   });
 
-  const paymentRecords: LocalPaymentRecord[] = input.payments.map((p) => {
+  const paymentRecords: LocalPaymentRecord[] = input.payments.map((p, idx) => {
     let amt = Number(p.amount) || 0;
     if (input.payments.length === 1 && amt === 0 && calculatedTotal > 0) {
       amt = calculatedTotal;
@@ -136,7 +138,7 @@ export async function queueSale(
       serverPaymentId: null,
       localSaleId,
       routeRunId: input.routeId,
-      clientOperationId,
+      clientOperationId: idx === 0 ? clientOperationId : `${clientOperationId}:${idx}`,
       paymentMethod: p.method === 'TRANSFER' ? 'TRANSFER' : 'CASH',
       amount: amt.toFixed(2),
       verificationStatus: 'CONFIRMED',
@@ -187,7 +189,7 @@ export async function queueSale(
     operationType: 'CREATE',
     aggregateLocalId: localSaleId,
     payload: {
-      clientReference: localSaleId,
+      clientReference: input.clientReference || localSaleId,
       routeId: input.routeId,
       customerId: input.customerId,
       items: input.items.map((it) => ({
@@ -195,13 +197,14 @@ export async function queueSale(
         quantity: it.quantity,
       })),
       payments: input.payments.map((p) => {
+        const isSingleUnsplitPayment = input.payments.length === 1 && !input.hasSplitPayments;
         let pAmt = Number(p.amount) || 0;
         if (input.payments.length === 1 && pAmt === 0 && calculatedTotal > 0) {
           pAmt = calculatedTotal;
         }
         return {
           method: p.method,
-          amount: pAmt,
+          amount: isSingleUnsplitPayment ? null : pAmt,
           reference: p.reference ?? null,
           bank: p.bank ?? null,
           evidenceReference: p.evidenceReference ?? null,

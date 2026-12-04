@@ -67,9 +67,7 @@ public class ItineraryApplicationService {
 
     @Transactional
     public AutoConfirmSummary autoConfirmRouteLocations(UUID routeId, UUID actorId, UUID deviceId) {
-        var routeCustomers = customerRoutePort.findCustomers(Optional.empty()).stream()
-                .filter(c -> routeId.equals(c.routeId()))
-                .toList();
+        var routeCustomers = customerRoutePort.findActiveCustomersByRoute(routeId);
         int autoConfirmed = 0;
         int alreadyHadLocation = 0;
         int noHistoricalData = 0;
@@ -196,18 +194,23 @@ public class ItineraryApplicationService {
         }
         var template = activeTemplate.get();
 
-        var route = customerRoutePort.findRoutes(Optional.empty()).stream()
-                .filter(r -> r.id().equals(routeId)).findFirst()
+        var route = customerRoutePort.findRouteById(routeId)
                 .orElseThrow(() -> notFound("ROUTE_NOT_FOUND", "No se encontró la ruta."));
 
         if (route.sellerId() == null) {
             throw validation("ROUTE_NO_SELLER", "La ruta no tiene un vendedor asignado.");
         }
 
+        var routeCustomersById = customerRoutePort.findActiveCustomersByRoute(routeId).stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        CustomerRoutePort.CustomerView::id,
+                        java.util.function.Function.identity(),
+                        (a, b) -> a
+                ));
         var stops = new ArrayList<ItineraryPort.NewItineraryStop>();
         for (var stop : template.stops()) {
-            var custOpt = customerRoutePort.findCustomers(Optional.empty()).stream()
-                    .filter(c -> c.id().equals(stop.customerId())).findFirst();
+            var custOpt = Optional.ofNullable(routeCustomersById.get(stop.customerId()))
+                    .or(() -> customerRoutePort.findCustomerById(stop.customerId()));
             String custName = custOpt.map(CustomerRoutePort.CustomerView::name).orElse(stop.customerName());
             String addr = custOpt.map(CustomerRoutePort.CustomerView::addressReference).orElse(stop.addressReference());
 

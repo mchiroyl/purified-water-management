@@ -182,7 +182,15 @@ export function SellerDashboard({
   const [isReceiving, setIsReceiving] = useState(false);
   const [receiveProgress, setReceiveProgress] = useState('');
   const [receiveError, setReceiveError] = useState('');
-  const [receiptSuccessModal, setReceiptSuccessModal] = useState<{ loadNumber: string; itemsCount: number } | null>(null);
+  const [isRetryingModalCatalog, setIsRetryingModalCatalog] = useState(false);
+  const [receiptSuccessModal, setReceiptSuccessModal] = useState<{
+    loadNumber: string;
+    itemsCount: number;
+    routeId?: string;
+    catalogSynced: boolean;
+    catalogCounts?: { customers: number; products: number; specialPrices: number };
+    catalogError?: string;
+  } | null>(null);
 
   const handleConfirmReceipt = async () => {
     if (!sellerLoad) return;
@@ -211,20 +219,66 @@ export function SellerDashboard({
           // ignore if already started
         }
       }
+      let catalogSynced = !sellerLoad.routeId;
+      let catalogCounts: { customers: number; products: number; specialPrices: number } | undefined;
+      let catalogError: string | undefined;
       if (sellerLoad.routeId) {
-        void downloadAndSaveRoutePackage(sellerLoad.routeId).then(() => {
-          void getStoredRoutePackageStatus(sellerLoad.routeId).then(setRoutePackageStatus);
-        }).catch((e) => console.warn('No se pudo pre-cargar el catálogo de ruta offline automáticamente:', e));
+        setReceiveProgress('Descargando catálogo y precios especiales de ruta…');
+        try {
+          const pkg = await downloadAndSaveRoutePackage(sellerLoad.routeId);
+          catalogSynced = true;
+          catalogCounts = {
+            customers: pkg.customers?.length ?? 0,
+            products: pkg.products?.length ?? 0,
+            specialPrices: pkg.specialPrices?.length ?? 0,
+          };
+          const updated = await getStoredRoutePackageStatus(sellerLoad.routeId);
+          setRoutePackageStatus(updated);
+        } catch (e) {
+          catalogError = e instanceof Error ? e.message : 'No se pudo descargar el catálogo offline de ruta.';
+        }
       }
       setReceiptSuccessModal({
         loadNumber: String(sellerLoad.loadNumber),
         itemsCount: sellerLoad.items?.length || 0,
+        routeId: sellerLoad.routeId,
+        catalogSynced,
+        catalogCounts,
+        catalogError,
       });
     } catch (err) {
       setReceiveError(err instanceof Error ? err.message : 'Error al confirmar la recepción');
     } finally {
       setIsReceiving(false);
       setReceiveProgress('');
+    }
+  };
+
+  const handleRetryModalCatalogDownload = async () => {
+    const targetRouteId = receiptSuccessModal?.routeId;
+    if (!targetRouteId) return;
+    setIsRetryingModalCatalog(true);
+    try {
+      const pkg = await downloadAndSaveRoutePackage(targetRouteId);
+      const updated = await getStoredRoutePackageStatus(targetRouteId);
+      setRoutePackageStatus(updated);
+      setReceiptSuccessModal(prev => prev ? {
+        ...prev,
+        catalogSynced: true,
+        catalogCounts: {
+          customers: pkg.customers?.length ?? 0,
+          products: pkg.products?.length ?? 0,
+          specialPrices: pkg.specialPrices?.length ?? 0,
+        },
+        catalogError: undefined,
+      } : null);
+    } catch (e) {
+      setReceiptSuccessModal(prev => prev ? {
+        ...prev,
+        catalogError: e instanceof Error ? e.message : 'No se pudo descargar el catálogo offline.',
+      } : null);
+    } finally {
+      setIsRetryingModalCatalog(false);
     }
   };
 
@@ -942,7 +996,7 @@ export function SellerDashboard({
             <div>
               <div style={{ fontSize: '0.75rem', fontWeight: 700, color: routePackageStatus?.isLoaded ? '#15803d' : '#c2410c' }}>
                 {routePackageStatus?.isLoaded
-                  ? `Catálogo Offline Listo: ${routePackageStatus.customerCount} clientes y ${routePackageStatus.productCount} productos`
+                  ? `Catálogo Offline Listo: ${routePackageStatus.customerCount} clientes, ${routePackageStatus.productCount} productos y ${routePackageStatus.specialPriceCount ?? 0} precios especiales`
                   : 'Catálogo de ruta no guardado para operar sin cobertura'}
               </div>
               <div style={{ fontSize: '0.68rem', color: routePackageStatus?.isLoaded ? '#166534' : '#9a3412' }}>
@@ -1571,9 +1625,51 @@ export function SellerDashboard({
             <h3 style={{ margin: '0 0 0.5rem', color: '#0f172a', fontSize: '1.25rem', fontWeight: 700 }}>
               ¡Carga #{receiptSuccessModal.loadNumber} Recibida!
             </h3>
-            <p style={{ margin: '0 0 1.25rem', color: '#475569', fontSize: '0.9rem', lineHeight: 1.5 }}>
+            <p style={{ margin: '0 0 0.85rem', color: '#475569', fontSize: '0.9rem', lineHeight: 1.5 }}>
               Se confirmó la recepción física a bordo del camión. Las existencias han sido cargadas a tu inventario y el recorrido de clientes ya está activo para registrar ventas.
             </p>
+            {receiptSuccessModal.routeId && receiptSuccessModal.catalogSynced && receiptSuccessModal.catalogCounts && (
+              <div style={{
+                background: '#f0fdf4',
+                border: '1px solid #bbf7d0',
+                color: '#166534',
+                borderRadius: '8px',
+                padding: '0.65rem 0.85rem',
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                marginBottom: '1rem',
+              }}>
+                Catálogo offline listo: {receiptSuccessModal.catalogCounts.customers} clientes, {receiptSuccessModal.catalogCounts.products} productos y {receiptSuccessModal.catalogCounts.specialPrices} precios especiales descargados.
+              </div>
+            )}
+            {receiptSuccessModal.routeId && !receiptSuccessModal.catalogSynced && (
+              <div style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#92400e',
+                borderRadius: '8px',
+                padding: '0.7rem 0.85rem',
+                fontSize: '0.82rem',
+                marginBottom: '1rem',
+                textAlign: 'left',
+              }}>
+                <strong style={{ display: 'block', marginBottom: '0.25rem' }}>
+                  No se pudo descargar el catálogo de precios especiales en bodega
+                </strong>
+                <div style={{ marginBottom: '0.55rem' }}>
+                  {receiptSuccessModal.catalogError || 'Reintenta antes de salir a ruta sin señal.'}
+                </div>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={isRetryingModalCatalog}
+                  style={{ width: '100%', fontWeight: 700, borderColor: '#f59e0b', color: '#92400e', background: '#fef3c7' }}
+                  onClick={() => void handleRetryModalCatalogDownload()}
+                >
+                  {isRetryingModalCatalog ? 'Descargando catálogo…' : 'Reintentar descarga del catálogo'}
+                </button>
+              </div>
+            )}
             <button
               type="button"
               className="primary"

@@ -13,6 +13,9 @@ public interface InventoryPort {
     boolean activeProductExists(UUID productId);
     LocationView createLocation(NewLocation location);
     List<LocationView> findLocations(Optional<UUID> sellerUserId);
+    default Optional<LocationView> findLocationById(UUID locationId) {
+        return findLocations(Optional.empty()).stream().filter(l -> l.id().equals(locationId)).findFirst();
+    }
     BalanceView lockBalance(UUID locationId, UUID productId);
     MovementView storeMovement(NewMovement movement, long expectedVersion);
     List<MovementView> findMovements(UUID locationId, Optional<UUID> sellerUserId);

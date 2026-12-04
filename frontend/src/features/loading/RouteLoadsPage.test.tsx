@@ -155,4 +155,52 @@ describe('RouteLoadsPage', () => {
     expect(button).toHaveClass('primary');
     expect(screen.getByRole('button', { name: /preparar carga/i })).toBeInTheDocument();
   });
+
+  it('descarga el catálogo offline y precios especiales al confirmar recepción de carga', async () => {
+    const watchPosition = vi.fn((success: PositionCallback) => {
+      success({ coords: { latitude: 14.6349, longitude: -90.5069, accuracy: 5 } } as GeolocationPosition);
+      return 1;
+    });
+    vi.stubGlobal('navigator', { geolocation: { watchPosition, clearWatch: vi.fn() } });
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url.endsWith('/loads/l1/receipt')) {
+        return Promise.resolve(new Response(JSON.stringify({ id: 'l1', routeId: 'r1', status: 'RECEIVED' }), { status: 200 }));
+      }
+      if (url.endsWith('/sync/route-package/r1')) {
+        return Promise.resolve(new Response(JSON.stringify({
+          metadata: { key: 'route-package', value: {}, updatedAt: '2026-12-04T10:00:00Z' },
+          userContext: { userId: 'u1', username: 'vendedor', roles: ['VENDEDOR'], deviceId: 'd1', cachedAt: '2026-12-04T10:00:00Z' },
+          companyConfiguration: { id: 'comp-1', commercialName: 'Agua Pura', legalName: 'Agua Pura', taxId: 'CF', contact: {}, currencyCode: 'GTQ', timezone: 'America/Guatemala', receiptPrefix: 'REC-', serverVersion: 1, cachedAt: '2026-12-04T10:00:00Z', allowSellerHousePhotoRegistration: false },
+          routePackage: { routeRunId: 'l1', routeId: 'r1', sellerId: 's1', status: 'ACTIVE', businessDate: '2026-12-04', packageVersion: 'v1', downloadedAt: '2026-12-04T10:00:00Z', expiresAt: '2026-12-05T06:00:00Z' },
+          customers: [{ id: 'c1', routeRunId: 'l1', code: 'CLI-1', name: 'Calin', normalizedPhone: '', customerType: 'PERMANENT', status: 'ACTIVE', creditAllowed: false, creditAvailable: '0', cachedAt: '2026-12-04T10:00:00Z' }],
+          products: [{ id: 'p1', code: 'F-22', name: 'Fardo', baseUomId: 'UN', active: true, activeIndex: 1, tracksInventory: true, serverVersion: 1 }],
+          presentations: [],
+          priceVersions: [],
+          priceTiers: [],
+          specialPrices: [{ id: 'sp-1', customerId: 'c1', presentationId: 'pres-1', unitPrice: '3.00', validFrom: '2026-10-01T00:00:00Z', validTo: null, status: 'ACTIVE' }],
+          routeLoads: [],
+          routeLoadItems: [],
+          routeInventory: [],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      if (url.split('?')[0].endsWith('/loads')) {
+        return Promise.resolve(new Response(JSON.stringify([{
+          id: 'l1', loadNumber: 'CARGA-000001', routeId: 'r1', routeCode: 'R-01', routeName: 'Ruta norte',
+          sourceLocationId: 'w1', sourceLocationName: 'Bodega central', targetLocationId: 't1', targetLocationName: 'Inventario ruta norte',
+          plannedDate: '2026-12-04', loadType: 'INITIAL', notes: '', status: 'WAREHOUSE_CONFIRMED', createdByUsername: 'bodega', items: [], corrections: [],
+        }]), { status: 200 }));
+      }
+      if (url.endsWith('/company-configuration')) {
+        return Promise.resolve(new Response(JSON.stringify({ timezone: 'America/Guatemala' }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar recepción' }));
+
+    expect(await screen.findByText(/1 clientes, 1 productos y 1 precios especiales descargados/i)).toBeInTheDocument();
+  });
 });

@@ -79,14 +79,15 @@ type Customer = {
   housePhotoFileId?: string | null;
   housePhotoUrl?: string | null;
 };
-type Presentation = { id: string; code: string; name: string; active: boolean; productId?: string };
+type Presentation = { id: string; code: string; name: string; active: boolean; productId?: string; conversionFactor?: number };
 type Product = { id: string; code: string; name: string; active: boolean; controlsInventory: boolean; presentations: Presentation[] };
 type PriceTier = { id: string; presentationId: string; minimumBaseUnits: number; maximumBaseUnits?: number; unitPrice: number };
 type PriceVersion = { id: string; versionNumber: number; status: string; tiers: PriceTier[] };
 type PriceList = { id: string; code: string; name: string; status: string; currencyCode: string; versions: PriceVersion[] };
 
-function resolveLocalPrice(presentationId?: string, quantity = 1, lists?: PriceList[]): number {
+function resolveLocalPrice(presentationId?: string, quantity = 1, lists?: PriceList[], conversionFactor = 1): number {
   if (!lists || !presentationId) return 0;
+  const baseQty = quantity * (conversionFactor || 1);
   for (const list of lists) {
     if (list.status !== 'ACTIVE') continue;
     for (const version of list.versions || []) {
@@ -94,7 +95,7 @@ function resolveLocalPrice(presentationId?: string, quantity = 1, lists?: PriceL
       const matchingTier = version.tiers
         ?.filter(t => t.presentationId === presentationId)
         ?.sort((a, b) => b.minimumBaseUnits - a.minimumBaseUnits)
-        ?.find(t => quantity >= t.minimumBaseUnits && (!t.maximumBaseUnits || quantity <= t.maximumBaseUnits));
+        ?.find(t => baseQty >= t.minimumBaseUnits && (!t.maximumBaseUnits || baseQty <= t.maximumBaseUnits));
       if (matchingTier) {
         return Number(matchingTier.unitPrice || 0);
       }
@@ -259,14 +260,17 @@ function ItemPriceBadge({
   customerId,
   presentationId,
   quantity,
+  conversionFactor = 1,
   fallbackPrice,
 }: {
   customerId?: string;
   presentationId?: string;
   quantity: number;
+  conversionFactor?: number;
   fallbackPrice?: number;
 }) {
   const [offlinePrice, setOfflinePrice] = useState<{ unitPrice: number; isSpecial: boolean } | null>(null);
+  const quantityBaseUnits = quantity * (conversionFactor || 1);
 
   useEffect(() => {
     let cancelled = false;
@@ -287,18 +291,20 @@ function ItemPriceBadge({
   }, [customerId, presentationId, quantity]);
 
   const query = useQuery({
-    queryKey: ['pricing', 'resolve', customerId, presentationId, quantity],
+    queryKey: ['pricing', 'resolve', customerId, presentationId, quantityBaseUnits],
     enabled: Boolean(customerId && presentationId && quantity > 0 && navigator.onLine),
     queryFn: () => apiRequest<PriceDecisionResponse>('/pricing/resolve', {
       method: 'POST',
-      body: JSON.stringify({ customerId, presentationId, quantityBaseUnits: quantity })
+      body: JSON.stringify({ customerId, presentationId, quantityBaseUnits })
     }),
     staleTime: 30_000
   });
 
   if (!customerId || !presentationId || quantity <= 0) return null;
-  if (query.isLoading && !fallbackPrice && !offlinePrice) {
-    return <span className="muted" style={{ fontSize: '0.82rem', padding: '0.2rem 0' }}>Cotizando precio oficial…</span>;
+
+  // Mientras consulta al servidor, si hay precio especial local lo muestra; si no, evita mostrar falsamente Precio General
+  if (query.isLoading && !offlinePrice?.isSpecial) {
+    return <span className="muted" style={{ fontSize: '0.82rem', padding: '0.2rem 0' }}>Consultando precio autorizado…</span>;
   }
 
   const unitPrice = query.data ? Number(query.data.unitPrice || 0) : (offlinePrice?.unitPrice || Number(fallbackPrice || 0));
@@ -873,6 +879,7 @@ export function SalesPage({
                 name: pr.name,
                 active: pr.active,
                 productId: pr.productId,
+                conversionFactor: Number(pr.unitsPerPresentation || 1) || 1,
               }))
             })) as Product[];
           }
@@ -1200,6 +1207,7 @@ export function SalesPage({
         queryClient.invalidateQueries({ queryKey: ['customers'] }),
         queryClient.invalidateQueries({ queryKey: ['products'] }),
         queryClient.invalidateQueries({ queryKey: ['route-loads'] }),
+        queryClient.invalidateQueries({ queryKey: ['pricing'] }),
         queryClient.invalidateQueries({ queryKey: COMPANY_CONFIG_QUERY_KEY }),
       ]);
     } catch (err) {
@@ -1611,11 +1619,15 @@ export function SalesPage({
         snapshot.state === 'DEGRADED' ||
         !navigator.onLine;
 
+      const clientReference = crypto.randomUUID();
+      const hasSplitPayments = payments.length > 1;
       const payloadItems: SaleOfflineItemInput[] = await Promise.all(items.map(async it => {
         const pres = presentations.find(p => p.id === it.presentationId);
+        const factor = Number(pres?.conversionFactor || 1) || 1;
+        const quantityBaseUnits = it.quantity * factor;
         // 1. Revisar si la consulta en vivo de React Query ya tiene el precio oficial asignado
         const livePriceData = queryClient.getQueryData<PriceDecisionResponse>([
-          'pricing', 'resolve', customerId, it.presentationId, it.quantity
+          'pricing', 'resolve', customerId, it.presentationId, quantityBaseUnits
         ]);
         let resolvedPrice = livePriceData?.unitPrice ? Number(livePriceData.unitPrice) : 0;
         let resolvedSpecialPriceId: string | null = livePriceData?.specialPriceId ?? null;
@@ -1637,12 +1649,13 @@ export function SalesPage({
 
         // 3. Fallback a la lista general de precios
         if (!resolvedPrice) {
-          resolvedPrice = resolveLocalPrice(it.presentationId, it.quantity, priceLists.data);
+          resolvedPrice = resolveLocalPrice(it.presentationId, it.quantity, priceLists.data, factor);
         }
 
         return {
           presentationId: it.presentationId,
           quantity: it.quantity,
+          quantityBaseUnits,
           productId: pres?.productId ?? pres?.product?.id,
           unitPrice: resolvedPrice,
           priceVersionId: resolvedPriceVersionId,
@@ -1683,12 +1696,14 @@ export function SalesPage({
         const selectedRte = routes.data?.find(r => r.id === routeId);
 
         const localSale = await queueSale({
+          clientReference,
           routeId: isOffice ? '' : routeId,
           sellerId: effectiveSellerId,
           deviceId: effectiveDeviceId,
           customerId,
           items: payloadItems,
           payments: payloadPayments,
+          hasSplitPayments,
           location,
           total: calculatedTotal,
           subtotal: calculatedSubtotal,
@@ -1743,10 +1758,10 @@ export function SalesPage({
 
       try {
         const timeoutController = new AbortController();
-        const timeoutTimer = setTimeout(() => timeoutController.abort(), 2_500);
+        const timeoutTimer = setTimeout(() => timeoutController.abort(), 10_000);
         try {
           const requestBody: any = {
-            clientReference: crypto.randomUUID(),
+            clientReference,
             originType: saleOrigin,
             customerId,
             items,
@@ -1766,6 +1781,7 @@ export function SalesPage({
           }
           return await apiRequest<Sale>('/sales', {
             method: 'POST',
+            timeoutMs: 10_000,
             signal: timeoutController.signal,
             body: JSON.stringify(requestBody),
           });
@@ -1782,14 +1798,16 @@ export function SalesPage({
         const selectedCust = availableCustomers.find(c => c.id === customerId);
         const selectedRte = routes.data?.find(r => r.id === routeId);
 
-        // Fallback inmediato a IndexedDB si la señal es inestable, lenta (1-2 barritas) o falló la conexión
+        // Fallback inmediato a IndexedDB si la señal es inestable, lenta o falló la conexión
         const localSale = await queueSale({
+          clientReference,
           routeId: isOffice ? '' : routeId,
           sellerId: effectiveSellerId,
           deviceId: effectiveDeviceId,
           customerId,
           items: payloadItems,
           payments: payloadPayments,
+          hasSplitPayments,
           location,
           total: calculatedTotal,
           subtotal: calculatedSubtotal,
@@ -2413,7 +2431,7 @@ export function SalesPage({
             </span>
             <strong style={{ fontSize: '0.98rem', color: routePackageStatus?.isLoaded ? '#14532d' : '#9a3412' }}>
               {routePackageStatus?.isLoaded
-                ? `${routePackageStatus.customerCount} clientes y ${routePackageStatus.productCount} productos listos en el teléfono`
+                ? `${routePackageStatus.customerCount} clientes, ${routePackageStatus.productCount} productos y ${routePackageStatus.specialPriceCount ?? 0} precios especiales listos`
                 : 'Catálogo no guardado para operar sin cobertura'}
             </strong>
             <div style={{ fontSize: '0.76rem', color: routePackageStatus?.isLoaded ? '#166534' : '#9a3412', marginTop: '2px' }}>
@@ -2749,7 +2767,10 @@ export function SalesPage({
           <span>Mostrando únicamente los <strong>{presentations.length} productos</strong> cargados en el camión.</span>
         </div>
       )}
-      <div className="data-list">{items.map((item, index) => <div className="sale-item-editor" key={index}>
+      <div className="data-list">{items.map((item, index) => {
+        const selectedPres = presentations.find(p => p.id === item.presentationId);
+        const conversionFactor = Number(selectedPres?.conversionFactor || 1) || 1;
+        return <div className="sale-item-editor" key={index}>
         <label>Presentación<select required value={item.presentationId} onChange={event => setItems(current => current.map((row, position) => position === index ? { ...row, presentationId: event.target.value } : row))}>
           <option value="">Seleccionar</option>
           {presentations.map(presentation => (
@@ -2760,9 +2781,10 @@ export function SalesPage({
           ))}
         </select></label>
         <label>Cantidad<input required type="number" min="1" step="1" inputMode="numeric" value={item.quantity} onChange={event => setItems(current => current.map((row, position) => position === index ? { ...row, quantity: toWholeInt(event.target.value) } : row))} /></label>
-        <ItemPriceBadge customerId={customerId} presentationId={item.presentationId} quantity={item.quantity} fallbackPrice={resolveLocalPrice(item.presentationId, item.quantity, priceLists.data)} />
+        <ItemPriceBadge customerId={customerId} presentationId={item.presentationId} quantity={item.quantity} conversionFactor={conversionFactor} fallbackPrice={resolveLocalPrice(item.presentationId, item.quantity, priceLists.data, conversionFactor)} />
         {items.length > 1 && <button type="button" className="secondary" onClick={() => setItems(current => current.filter((_row, position) => position !== index))}>Quitar</button>}
-      </div>)}</div>
+      </div>;
+      })}</div>
       <h3>Forma de pago</h3>
       {payments.length > 1 && <p className="muted">Dividió el pago: especifique el monto para cada medio.</p>}
       <div className="data-list">{payments.map((payment, index) => <div className="payment-editor" key={index}>

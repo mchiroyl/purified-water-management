@@ -74,6 +74,19 @@ public class PricingController {
         return result;
     }
 
+    @PutMapping("/special-prices/{id}")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    public SpecialPriceResponse updateSpecialPrice(@PathVariable UUID id,
+                                                   @Valid @RequestBody UpdateSpecialPriceRequest request,
+                                                   @AuthenticationPrincipal Jwt jwt) {
+        var result = service.updateSpecialPrice(id, request, actor(jwt));
+        audit.record(actor(jwt), device(jwt), "PRICE_CHANGE", "SPECIAL_PRICE", result.id(), Map.of(),
+                Map.of("customerId", result.customerId(), "presentationId", result.presentationId(),
+                        "unitPrice", result.unitPrice(), "status", result.status(),
+                        "validTo", result.validTo() != null ? result.validTo().toString() : "UNLIMITED"));
+        return result;
+    }
+
     @PostMapping("/resolve")
     public PriceDecisionResponse resolve(@Valid @RequestBody ResolvePriceRequest request) { return service.resolve(request); }
 

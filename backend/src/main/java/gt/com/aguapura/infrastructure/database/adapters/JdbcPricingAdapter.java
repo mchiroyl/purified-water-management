@@ -145,6 +145,71 @@ public class JdbcPricingAdapter implements PricingPort {
     }
 
     @Override
+    public Optional<SpecialPriceView> findSpecialPriceById(UUID id) {
+        return jdbc.sql(specialSelect() + " AND sp.id=:id")
+                .param("id", id)
+                .query((rs, row) -> specialRow(rs))
+                .optional();
+    }
+
+    @Override
+    public List<SpecialPriceView> findActiveSpecialPrices(Instant at) {
+        return jdbc.sql("""
+                SELECT sp.id,sp.customer_id,c.code customer_code,c.name customer_name,
+                       sp.product_presentation_id,pp.code presentation_code,pp.name presentation_name,
+                       sp.unit_price,sp.valid_from,sp.valid_to,sp.status,
+                       NULL::uuid AS route_id, NULL::varchar AS route_code, NULL::varchar AS route_name
+                FROM customer_special_price sp
+                JOIN customer c ON c.id=sp.customer_id
+                  AND c.status='ACTIVE' AND c.registration_state NOT IN ('REJECTED_FOR_REGISTRATION', 'MERGED')
+                JOIN product_presentation pp ON pp.id=sp.product_presentation_id
+                WHERE sp.status='ACTIVE'
+                  AND (sp.valid_to IS NULL OR sp.valid_to > :at)
+                ORDER BY sp.valid_from DESC
+                """)
+                .param("at", timestamp(at), Types.TIMESTAMP_WITH_TIMEZONE)
+                .query((rs, row) -> specialRow(rs))
+                .list();
+    }
+
+    @Override
+    public SpecialPriceView updateSpecialPrice(UUID id, java.math.BigDecimal unitPrice, Instant validTo, String status, UUID actorId) {
+        var current = findSpecialPriceById(id)
+                .orElseThrow(() -> notFound("SPECIAL_PRICE_NOT_FOUND", "No se encontró el precio especial."));
+        if ("ACTIVE".equals(status) && validTo == null) {
+            jdbc.sql("""
+                    UPDATE customer_special_price
+                    SET valid_to = GREATEST(valid_from + interval '1 second', now()),
+                        status = 'INACTIVE'
+                    WHERE customer_id = :customerId
+                      AND product_presentation_id = :presentationId
+                      AND id <> :id
+                      AND status = 'ACTIVE'
+                      AND valid_to IS NULL
+                    """)
+                    .param("customerId", current.customerId())
+                    .param("presentationId", current.presentationId())
+                    .param("id", id)
+                    .update();
+        }
+        jdbc.sql("""
+                UPDATE customer_special_price
+                SET unit_price = :unitPrice,
+                    valid_to = :validTo,
+                    status = :status,
+                    approved_by = :approvedBy
+                WHERE id = :id
+                """)
+                .param("unitPrice", unitPrice)
+                .param("validTo", timestamp(validTo), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("status", status)
+                .param("approvedBy", actorId)
+                .param("id", id)
+                .update();
+        return findSpecialPriceView(id);
+    }
+
+    @Override
     public Optional<PricePolicy.SpecialPrice> findSpecialPrice(UUID customerId, UUID presentationId, Instant at) {
         return jdbc.sql("""
                 SELECT sp.id,sp.unit_price FROM customer_special_price sp

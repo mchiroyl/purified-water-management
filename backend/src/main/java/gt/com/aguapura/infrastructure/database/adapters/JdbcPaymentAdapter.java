@@ -23,7 +23,11 @@ public class JdbcPaymentAdapter implements PaymentPort {
 
     @Override
     public List<TransferView> findTransfers() {
-        return jdbc.sql(selectTransfer() + " ORDER BY pay.created_at DESC")
+        return jdbc.sql(selectTransfer() + """
+                 AND (pay.status = 'PENDING_VERIFICATION' OR pay.created_at >= now() - interval '90 days')
+                 ORDER BY (pay.status = 'PENDING_VERIFICATION') DESC, pay.created_at DESC
+                 LIMIT 500
+                """)
                 .query((rs, row) -> transfer(rs)).list();
     }
 

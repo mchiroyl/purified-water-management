@@ -9,11 +9,12 @@ export type RoutePackageStatus = {
   routeId: string | null;
   customerCount: number;
   productCount: number;
+  specialPriceCount: number;
   downloadedAt: string | null;
 };
 
 export async function downloadAndSaveRoutePackage(routeId: string): Promise<RoutePackage> {
-  const data = await apiRequest<RoutePackage>(`/sync/route-package/${routeId}`);
+  const data = await apiRequest<RoutePackage>(`/sync/route-package/${routeId}`, { timeoutMs: 20_000 });
   const db = await getMobileDatabase();
   await replaceRoutePackage(db, data);
   if (typeof data.companyConfiguration?.allowSellerHousePhotoRegistration === 'boolean') {
@@ -23,8 +24,9 @@ export async function downloadAndSaveRoutePackage(routeId: string): Promise<Rout
 
   const statusInfo = {
     routeId,
-    customerCount: data.customers.length,
-    productCount: data.products.length,
+    customerCount: data.customers?.length ?? 0,
+    productCount: data.products?.length ?? 0,
+    specialPriceCount: data.specialPrices?.length ?? 0,
     downloadedAt: new Date().toISOString(),
   };
 
@@ -42,7 +44,7 @@ export async function getStoredRoutePackageStatus(routeId?: string): Promise<Rou
   try {
     const activeRouteId = routeId || localStorage.getItem('route_package_active_route');
     if (!activeRouteId) {
-      return { isLoaded: false, routeId: null, customerCount: 0, productCount: 0, downloadedAt: null };
+      return { isLoaded: false, routeId: null, customerCount: 0, productCount: 0, specialPriceCount: 0, downloadedAt: null };
     }
 
     const raw = localStorage.getItem(`route_package_status_${activeRouteId}`);
@@ -53,14 +55,16 @@ export async function getStoredRoutePackageStatus(routeId?: string): Promise<Rou
         routeId: activeRouteId,
         customerCount: parsed.customerCount || 0,
         productCount: parsed.productCount || 0,
+        specialPriceCount: parsed.specialPriceCount ?? 0,
         downloadedAt: parsed.downloadedAt || null,
       };
     }
 
     const db = await getMobileDatabase();
-    const [customers, products] = await Promise.all([
+    const [customers, products, specialPrices] = await Promise.all([
       db.getAll('customers'),
       db.getAll('products'),
+      db.getAll('specialPrices'),
     ]);
 
     if (customers.length > 0 || products.length > 0) {
@@ -69,13 +73,14 @@ export async function getStoredRoutePackageStatus(routeId?: string): Promise<Rou
         routeId: activeRouteId,
         customerCount: customers.length,
         productCount: products.length,
+        specialPriceCount: specialPrices.length,
         downloadedAt: null,
       };
     }
 
-    return { isLoaded: false, routeId: activeRouteId, customerCount: 0, productCount: 0, downloadedAt: null };
+    return { isLoaded: false, routeId: activeRouteId, customerCount: 0, productCount: 0, specialPriceCount: 0, downloadedAt: null };
   } catch {
-    return { isLoaded: false, routeId: null, customerCount: 0, productCount: 0, downloadedAt: null };
+    return { isLoaded: false, routeId: null, customerCount: 0, productCount: 0, specialPriceCount: 0, downloadedAt: null };
   }
 }
 
@@ -102,17 +107,19 @@ export async function resolveOfflinePrice(
     const normPresId = presentationId?.trim().toLowerCase();
     const now = new Date();
 
-    // 1. Revisar si el cliente tiene precio especial activo para esta presentación
+    // 1. Revisar si el cliente tiene precio especial activo y vigente (más reciente primero)
     if (normCustId) {
       const specialPrices = await db.getAll('specialPrices');
-      const special = specialPrices.find(sp => {
-        const matchCustomer = sp.customerId?.trim().toLowerCase() === normCustId;
-        const matchPres = sp.presentationId?.trim().toLowerCase() === normPresId;
-        const matchStatus = (sp.status || 'ACTIVE').toUpperCase() === 'ACTIVE';
-        const matchValidFrom = !sp.validFrom || new Date(sp.validFrom) <= now;
-        const matchValidTo = !sp.validTo || new Date(sp.validTo) >= now;
-        return matchCustomer && matchPres && matchStatus && matchValidFrom && matchValidTo;
-      });
+      const special = specialPrices
+        .filter(sp => {
+          const matchCustomer = sp.customerId?.trim().toLowerCase() === normCustId;
+          const matchPres = sp.presentationId?.trim().toLowerCase() === normPresId;
+          const matchStatus = (sp.status || 'ACTIVE').toUpperCase() === 'ACTIVE';
+          const matchValidFrom = !sp.validFrom || new Date(sp.validFrom) <= now;
+          const matchValidTo = !sp.validTo || new Date(sp.validTo) >= now;
+          return matchCustomer && matchPres && matchStatus && matchValidFrom && matchValidTo;
+        })
+        .sort((a, b) => new Date(b.validFrom || 0).getTime() - new Date(a.validFrom || 0).getTime())[0];
 
       if (special && Number(special.unitPrice) > 0) {
         return {
@@ -124,14 +131,21 @@ export async function resolveOfflinePrice(
       }
     }
 
-    // 2. Revisar escalas de precios por volumen (Price Tiers)
-    const tiers = await db.getAll('priceTiers');
+    // 2. Revisar escalas de precios por volumen convirtiendo a unidades base
+    const [tiers, presentations] = await Promise.all([
+      db.getAll('priceTiers'),
+      db.getAll('presentations'),
+    ]);
+    const presentation = presentations.find(p => p.id?.trim().toLowerCase() === normPresId);
+    const unitsPerPres = Number(presentation?.unitsPerPresentation || 1) || 1;
+    const quantityBaseUnits = quantity * unitsPerPres;
+
     const matchingTiers = tiers
       .filter(t => t.presentationId?.trim().toLowerCase() === normPresId)
       .sort((a, b) => Number(b.minBaseUnits) - Number(a.minBaseUnits));
 
     const matchedTier = matchingTiers.find(
-      t => quantity >= Number(t.minBaseUnits) && (!t.maxBaseUnits || quantity <= Number(t.maxBaseUnits))
+      t => quantityBaseUnits >= Number(t.minBaseUnits) && (!t.maxBaseUnits || quantityBaseUnits <= Number(t.maxBaseUnits))
     );
 
     if (matchedTier && Number(matchedTier.unitPrice) > 0) {

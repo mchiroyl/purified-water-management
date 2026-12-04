@@ -65,6 +65,24 @@ public class PricingApplicationService {
         return persistence.findSpecialPrices().stream().map(this::special).toList();
     }
 
+    @Transactional
+    public SpecialPriceResponse updateSpecialPrice(UUID id, UpdateSpecialPriceRequest request, UUID actorId) {
+        String status = request.status().trim().toUpperCase(Locale.ROOT);
+        if (!java.util.Set.of("ACTIVE", "INACTIVE").contains(status)) {
+            throw validation("INVALID_SPECIAL_PRICE_STATUS", "El estado debe ser ACTIVE o INACTIVE.");
+        }
+        var current = persistence.findSpecialPriceById(id)
+                .orElseThrow(() -> notFound("SPECIAL_PRICE_NOT_FOUND", "No se encontró el precio especial."));
+        if (request.validTo() != null && !request.validTo().isAfter(current.validFrom())) {
+            throw validation("INVALID_SPECIAL_PRICE_DATES", "La fecha final debe ser posterior a la fecha inicial.");
+        }
+        if ("ACTIVE".equals(status)) {
+            ensureCustomerEligible(current.customerId());
+            ensurePresentation(current.presentationId());
+        }
+        return special(persistence.updateSpecialPrice(id, request.unitPrice(), request.validTo(), status, actorId));
+    }
+
     @Transactional(readOnly = true)
     public PriceDecisionResponse resolve(ResolvePriceRequest request) {
         Instant at = request.at() == null ? Instant.now() : request.at();

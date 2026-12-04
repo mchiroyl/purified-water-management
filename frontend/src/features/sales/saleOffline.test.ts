@@ -53,7 +53,7 @@ describe('queueSale', () => {
       routeId: 'route-1',
       customerId: 'cust-1',
       items: [{ presentationId: 'pres-1', quantity: 5 }],
-      payments: [{ method: 'CASH', amount: 100 }],
+      payments: [{ method: 'CASH', amount: null }],
     });
 
     const items = await db.getAllFromIndex('localSaleItems', 'localSaleId', sale.localSaleId);
@@ -108,6 +108,46 @@ describe('queueSale', () => {
 
     const inv = await db.get('routeInventory', 'route-1:prod-1');
     expect(inv?.availableBaseUnits).toBe('40');
+
+    db.close();
+  });
+
+  it('reutiliza clientReference y conserva montos en pagos divididos del outbox', async () => {
+    const dbName = `test-sale-split-${crypto.randomUUID()}`;
+    databaseNames.push(dbName);
+    const db = await openMobileDatabase(dbName);
+    const notify = vi.fn();
+
+    const sale = await queueSale({
+      clientReference: 'shared-client-ref-001',
+      routeId: 'route-1',
+      sellerId: 'seller-1',
+      deviceId: 'device-1',
+      customerId: 'cust-1',
+      items: [
+        { presentationId: 'pres-1', quantity: 2, unitPrice: 10, quantityBaseUnits: 2 },
+      ],
+      payments: [
+        { method: 'CASH', amount: 12 },
+        { method: 'TRANSFER', amount: 8, reference: 'REF-1' },
+      ],
+      hasSplitPayments: true,
+      location: {
+        latitude: 14.6349,
+        longitude: -90.5069,
+        accuracyMeters: 5,
+        capturedAt: '2026-10-20T10:00:00Z',
+      },
+    }, db, notify);
+
+    const outbox = await db.get('outboxOperations', sale.clientOperationId);
+    expect(outbox?.payload).toMatchObject({
+      clientReference: 'shared-client-ref-001',
+      payments: [
+        { method: 'CASH', amount: 12 },
+        { method: 'TRANSFER', amount: 8, reference: 'REF-1' },
+      ],
+    });
 
     db.close();
   });
