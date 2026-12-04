@@ -32,19 +32,19 @@ describe('ProductCatalogPage', () => {
     expect(screen.getByText('BOTELLA')).toBeInTheDocument();
   });
 
-  it('muestra presentaciones activas al abrir, filtra en memoria sin reconsultar y permite seleccionar múltiples para guardar', async () => {
+  it('muestra presentaciones al enfocar, deja el valor elegido en el campo, cierra el menú y guarda el producto', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = input.toString();
       if (url.endsWith('/presentation-catalog')) {
         return Promise.resolve(new Response(JSON.stringify([
           {
-            id: 'pres-1', code: 'PRE-0001', name: 'BOTELLA 600 ML',
-            presentationType: 'BOTELLA', contentQuantity: 600, contentUnit: 'ML',
-            unitCode: 'BOTELLA', conversionFactor: 1, active: true,
+            id: 'pres-1', code: 'PRE-0001', name: 'FARDO 22 UNIDAD',
+            presentationType: 'FARDO', contentQuantity: 22, contentUnit: 'UNIDAD',
+            unitCode: 'FARDO', conversionFactor: 1, active: true,
           },
           {
-            id: 'pres-2', code: 'PRE-0002', name: 'GARRAFON 20 L',
-            presentationType: 'GARRAFON', contentQuantity: 20, contentUnit: 'L',
+            id: 'pres-2', code: 'PRE-0002', name: 'GARRAFON 18.9 L',
+            presentationType: 'GARRAFON', contentQuantity: 18.9, contentUnit: 'L',
             unitCode: 'GARRAFON', conversionFactor: 1, active: true,
           },
         ]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
@@ -52,7 +52,7 @@ describe('ProductCatalogPage', () => {
       if (url.endsWith('/products') && init?.method === 'POST') {
         return Promise.resolve(new Response(JSON.stringify({
           id: 'prod-new', code: 'PRD-0005', name: 'Agua Pura', description: '',
-          baseUnitCode: 'BOTELLA', active: true, controlsInventory: true, presentations: [],
+          baseUnitCode: 'FARDO', active: true, controlsInventory: true, presentations: [],
         }), { status: 201, headers: { 'Content-Type': 'application/json' } }));
       }
       return Promise.resolve(new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
@@ -67,26 +67,25 @@ describe('ProductCatalogPage', () => {
       </MemoryRouter>
     );
 
-    // Ambas presentaciones deben mostrarse sin haber escrito nada en el buscador
-    const botellaOption = await screen.findByRole('option', { name: /BOTELLA 600 ML/i });
-    const garrafonOption = screen.getByRole('option', { name: /GARRAFON 20 L/i });
-    expect(botellaOption).toBeInTheDocument();
-    expect(garrafonOption).toBeInTheDocument();
+    const searchInput = await screen.findByRole('combobox', { name: /Presentación del producto/i }) as HTMLInputElement;
+    // Al iniciar está cerrado para mantener limpio el formulario
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
-    const initialCatalogCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/presentation-catalog')).length;
-    expect(initialCatalogCalls).toBe(1);
+    // Al enfocar abre el dropdown mostrando todas las presentaciones activas
+    fireEvent.focus(searchInput);
+    expect(await screen.findByRole('option', { name: /FARDO 22 UNIDAD/i })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /GARRAFON 18\.9 L/i })).toBeInTheDocument();
 
-    // Filtrar en memoria por "garrafon" sin volver a consultar al backend
-    const searchInput = screen.getByRole('combobox', { name: /Buscar y seleccionar presentación/i });
-    fireEvent.change(searchInput, { target: { value: 'garrafon' } });
-    expect(screen.queryByRole('option', { name: /BOTELLA 600 ML/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /GARRAFON 20 L/i })).toBeInTheDocument();
+    // Filtrar en memoria sin hacer otra petición HTTP
+    fireEvent.change(searchInput, { target: { value: 'fardo' } });
+    expect(screen.queryByRole('option', { name: /GARRAFON 18\.9 L/i })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes('/presentation-catalog')).length).toBe(1);
 
-    // Limpiar filtro y seleccionar ambas presentaciones
-    fireEvent.change(searchInput, { target: { value: '' } });
-    fireEvent.click(screen.getByRole('option', { name: /BOTELLA 600 ML/i }));
-    fireEvent.click(screen.getByRole('option', { name: /GARRAFON 20 L/i }));
+    // Seleccionar: el valor queda en el campo, se cierra el menú y se asigna la unidad de inventario
+    fireEvent.click(screen.getByRole('option', { name: /FARDO 22 UNIDAD/i }));
+    expect(searchInput.value).toBe('FARDO 22 UNIDAD · PRE-0001');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByText('FARDO')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/Nombre del producto/i), { target: { value: 'Agua Pura' } });
     const saveBtn = screen.getByRole('button', { name: /Guardar producto/i });
@@ -99,9 +98,9 @@ describe('ProductCatalogPage', () => {
       expect(JSON.parse((postCall?.[1] as RequestInit).body as string)).toEqual({
         name: 'Agua Pura',
         description: '',
-        baseUnitCode: 'BOTELLA',
+        baseUnitCode: 'FARDO',
         controlsInventory: true,
-        presentationIds: ['pres-1', 'pres-2'],
+        presentationIds: ['pres-1'],
       });
     });
 
